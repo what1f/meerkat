@@ -13,7 +13,7 @@ export const isBrand = (id: string): id is Brand => (brands as readonly string[]
 export const modelLabel = (model: string) => model.split('/').pop() ?? model;
 
 // How a member's model reads everywhere: the last listed display name and the vendor logo,
-// falling back to the raw id and the harness logo while nothing was listed yet.
+// falling back to the raw id with no logo when the vendor is unknown or no model is picked.
 export function useModelFace(
   workspace: string,
   machine_id: string,
@@ -30,10 +30,9 @@ export function useModelFace(
     ?.harnesses.find((h) => h.harness_id === harness_id)
     ?.model_catalog?.models.find((x) => x.model_id === model);
   const vendor = model ? modelBrand(model, entry?.display_name ?? '') : undefined;
-  const brand = vendor ?? (isBrand(harness_id) ? harness_id : undefined);
   return {
     label: model ? entry?.display_name || modelLabel(model) : t('members.defaultModel'),
-    mark: brand ? <BrandMark brand={brand} /> : null,
+    mark: vendor ? <BrandMark brand={vendor} /> : null,
   };
 }
 

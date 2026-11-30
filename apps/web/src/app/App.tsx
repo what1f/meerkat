@@ -115,7 +115,7 @@ function WorkspaceShell() {
           }
           items={(['members', 'team', 'office'] as const).map((kind) => ({
             id: kind,
-            icon: kind === 'members' ? 'users' : kind === 'team' ? 'chat' : 'monitor',
+            icon: kind === 'members' ? 'users' : kind === 'team' ? 'clipboard' : 'monitor',
             label: t(`common.${kind}`),
             active: active === kind,
             onClick: () => navigate({ kind }),

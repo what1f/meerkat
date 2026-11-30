@@ -19,7 +19,7 @@ const dock = (
     team={team}
     items={[
       { id: 'members', icon: 'users', label: 'Members', active: true, onClick: () => {} },
-      { id: 'team', icon: 'chat', label: 'Team', active: false, onClick: () => {} },
+      { id: 'team', icon: 'clipboard', label: 'Team', active: false, onClick: () => {} },
       { id: 'office', icon: 'monitor', label: 'Office', active: false, onClick: () => {} },
     ]}
   />

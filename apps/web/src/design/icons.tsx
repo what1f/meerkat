@@ -1,6 +1,6 @@
 import {
   Users,
-  MessageCircle,
+  ClipboardList,
   Monitor,
   Settings,
   Search,
@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 export const icons = {
   users: Users,
-  chat: MessageCircle,
+  clipboard: ClipboardList,
   monitor: Monitor,
   settings: Settings,
   search: Search,

@@ -1,14 +1,15 @@
 import { useRef, useState } from 'react';
 import { ApiError } from '../../lib/api/client';
 import { useAgent, useAgentAvatar, useCreateAgent, useUpdateAgent } from '../../lib/queries/agents';
-import { useHarnessCatalog, useModelCatalog } from '../../lib/queries/catalogs';
+import { useHarnessCatalog } from '../../lib/queries/catalogs';
 import { useMachines } from '../../lib/queries/machines';
 import { useAgentOnboardingProgress, useStartAgentOnboarding } from '../../lib/queries/onboarding';
 import { avatarUrl } from '../../lib/assets';
 import { builtinUpload, defaultAvatar } from '../../lib/avatars';
 import { creationConfig, creationOf, onboards, type Creation } from './creation';
 import { formatArgs } from './args';
-import { defaultLevel, harnessDefaults, harnessDraft, needsSignIn } from './harnessDraft';
+import { defaultLevel, harnessDefaults, harnessDraft } from './harnessDraft';
+import { useHarnessModels } from './useBrainDraft';
 import {
   blank,
   broken,
@@ -59,13 +60,9 @@ export function useMemberDraft(workspace: string, id: string | null, provider?: 
     machines.data?.machines ?? [],
     harnesses.data?.harnesses ?? [],
   );
-  const models = useModelCatalog(
-    { request_id: 'member', workspace: ref, machine_id: draft.machine_id, harness_id: harness },
-    !!draft.machine_id && !!harness && !needsSignIn(machine, harness),
-    machine?.harnesses.find((h) => h.harness_id === harness)?.model_catalog,
-  );
+  const modelList = useHarnessModels('member', ref, machine, draft.machine_id, harness);
   if (!id && !draft.model) {
-    const first = models.data?.models.find((m) => m.available) ?? models.data?.models[0];
+    const first = modelList.models.find((m) => m.available) ?? modelList.models[0];
     draft.model = first?.model_id ?? '';
     draft.thinking_level ||= defaultLevel(first?.supported_thinking_levels ?? []);
   }
@@ -102,7 +99,7 @@ export function useMemberDraft(workspace: string, id: string | null, provider?: 
       ? { step: 'creating' }
       : { step: 'idle' };
   const notFound = agent.error instanceof ApiError && agent.error.code === 'not_found';
-  const extras = [avatar, machines, harnesses, models].filter(broken);
+  const extras = [avatar, machines, harnesses, modelList.query].filter(broken);
 
   const once = <T>(write: () => Promise<T>) => oneAtATime(busy, write);
   const save = () =>
@@ -194,7 +191,9 @@ export function useMemberDraft(workspace: string, id: string | null, provider?: 
     setUpload,
     machines: list,
     machine,
-    models: models.data?.models ?? [],
+    models: modelList.models,
+    modelsLoading: modelList.modelsLoading,
+    retryModels: modelList.retryModels,
     harnesses: harnesses.data?.harnesses ?? [],
   };
 }

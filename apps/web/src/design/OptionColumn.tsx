@@ -7,14 +7,20 @@ export type OptionColumnProps = Omit<UIProps, 'className' | 'style'> & {
   title: string;
   /** The options. */
   children?: ReactNode;
+  /** Shown in place of options when the column has none. */
+  empty?: ReactNode;
   /** A control that is not an option, such as a `Lever`. It sits below the listbox. */
   control?: ReactNode;
 };
-export function OptionColumn({ title, children, control, ...rest }: OptionColumnProps) {
+export function OptionColumn({ title, children, empty, control, ...rest }: OptionColumnProps) {
   return (
     <section {...rest} className={css.root} aria-label={title}>
       <h3>{title}</h3>
-      {children && <Scroller label={title}>{children}</Scroller>}
+      {empty ? (
+        <div className={css.empty}>{empty}</div>
+      ) : (
+        children && <Scroller label={title}>{children}</Scroller>
+      )}
       {control && <div className={css.control}>{control}</div>}
     </section>
   );

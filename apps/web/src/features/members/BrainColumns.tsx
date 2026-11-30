@@ -2,9 +2,11 @@ import { useState } from 'react';
 import {
   BrandMark,
   Icon,
+  LinkButton,
   modelBrand,
   OptionColumn,
   SearchField,
+  Spinner,
   StatusDot,
   type Status,
 } from '../../design';
@@ -15,7 +17,14 @@ import type { MemberDraftState } from './MemberConsole';
 
 export type BrainDraft = Pick<
   MemberDraftState,
-  'draft' | 'set' | 'machine' | 'machines' | 'harnesses' | 'models'
+  | 'draft'
+  | 'set'
+  | 'machine'
+  | 'machines'
+  | 'harnesses'
+  | 'models'
+  | 'modelsLoading'
+  | 'retryModels'
 >;
 import { isBrand } from './MemberCard';
 import { defaultLevel, needsSignIn } from './harnessDraft';
@@ -121,7 +130,25 @@ export function BrainColumns({
             </OptionColumn.Item>
           ))}
         </OptionColumn>
-        <OptionColumn title={t('members.model')}>
+        <OptionColumn
+          title={t('members.model')}
+          empty={
+            !signedOut && shown.length === 0 ? (
+              m.modelsLoading ? (
+                <Spinner size="sm" />
+              ) : m.models.length > 0 ? (
+                <span>{t('members.noMatchingModel')}</span>
+              ) : (
+                <>
+                  <span>{t('members.noModels')}</span>
+                  {online(machine?.observed_state ?? '') && (
+                    <LinkButton onClick={m.retryModels}>{t('members.retry')}</LinkButton>
+                  )}
+                </>
+              )
+            ) : undefined
+          }
+        >
           {signedOut ? (
             <OptionColumn.Item leading={<Icon name="plus" size={16} />} onSelect={onSignIn}>
               {t('builtinAgent.connectModel')}

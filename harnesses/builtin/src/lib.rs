@@ -43,6 +43,9 @@ pub(crate) const MAX_OUTPUT_TOKENS: u32 = 128_000;
 pub(crate) const COMPACTION_RESERVE: u32 = 33_000;
 /// Refresh OAuth access tokens when within 60 seconds of expiry.
 const REFRESH_MARGIN_MS: u64 = 60_000;
+/// Client version advertised to ChatGPT's `/codex/models` endpoint so models
+/// gated behind Codex CLI `minimal_client_version` thresholds are not filtered out.
+const CODEX_CLIENT_VERSION: &str = "1.0.0";
 /// Thinking levels offered on API-key connections; "disable" is sent as "none".
 const API_KEY_LEVELS: [&str; 6] = ["disable", "low", "medium", "high", "xhigh", "max"];
 
@@ -469,7 +472,7 @@ impl HarnessFactory for BuiltinHarness {
                         &transport,
                         None,
                         &creds,
-                        env!("CARGO_PKG_VERSION"),
+                        CODEX_CLIENT_VERSION,
                         CancelToken::new(),
                     )
                     .await
@@ -483,7 +486,7 @@ impl HarnessFactory for BuiltinHarness {
                                 &transport,
                                 None,
                                 &refreshed,
-                                env!("CARGO_PKG_VERSION"),
+                                CODEX_CLIENT_VERSION,
                                 CancelToken::new(),
                             )
                             .await

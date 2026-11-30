@@ -5,6 +5,27 @@ import { useMachines } from '../../lib/queries/machines';
 import { defaultLevel, harnessDraft, needsSignIn } from './harnessDraft';
 import { blank, pick, type Draft } from './draft';
 
+export function useHarnessModels(
+  request_id: string,
+  workspace: DTO.WorkspaceRef,
+  machine: DTO.MachineCatalogItem | undefined,
+  machine_id: string,
+  harness_id: string,
+) {
+  const query = useModelCatalog(
+    { request_id, workspace, machine_id, harness_id },
+    !!machine_id && !!harness_id && !needsSignIn(machine, harness_id),
+    machine?.harnesses.find((h) => h.harness_id === harness_id)?.model_catalog,
+  );
+  const models = query.data?.models ?? [];
+  return {
+    query,
+    models,
+    modelsLoading: query.isFetching && models.length === 0,
+    retryModels: () => void query.refetch(),
+  };
+}
+
 /** Just the AI a member runs, picked apart from the rest of their profile. */
 export function useBrainDraft(agent: DTO.Agent, seed: Partial<Draft>) {
   const ref = { workspace_id: agent.agent?.workspace_id ?? '' };
@@ -19,13 +40,15 @@ export function useBrainDraft(agent: DTO.Agent, seed: Partial<Draft>) {
     machines.data?.machines ?? [],
     harnesses.data?.harnesses ?? [],
   );
-  const models = useModelCatalog(
-    { request_id: 'brain', workspace: ref, machine_id: draft.machine_id, harness_id: harness },
-    !!draft.machine_id && !!harness && !needsSignIn(machine, harness),
-    machine?.harnesses.find((h) => h.harness_id === harness)?.model_catalog,
+  const { models, modelsLoading, retryModels } = useHarnessModels(
+    'brain',
+    ref,
+    machine,
+    draft.machine_id,
+    harness,
   );
   if (!draft.model) {
-    const first = models.data?.models.find((m) => m.available) ?? models.data?.models[0];
+    const first = models.find((m) => m.available) ?? models[0];
     draft.model = first?.model_id ?? '';
     draft.thinking_level ||= defaultLevel(first?.supported_thinking_levels ?? []);
   }
@@ -35,6 +58,8 @@ export function useBrainDraft(agent: DTO.Agent, seed: Partial<Draft>) {
     machine,
     machines: list,
     harnesses: harnesses.data?.harnesses ?? [],
-    models: models.data?.models ?? [],
+    models,
+    modelsLoading,
+    retryModels,
   };
 }

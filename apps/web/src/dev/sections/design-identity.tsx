@@ -2,7 +2,7 @@ import * as D from '../../design';
 import { Spec, State } from '../Spec';
 const icons: D.IconName[] = [
   'users',
-  'chat',
+  'clipboard',
   'monitor',
   'settings',
   'search',
