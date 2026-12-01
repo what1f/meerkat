@@ -39,8 +39,6 @@ const API_KEY_PROVIDER: &str = "custom";
 pub const DEFAULT_CONTEXT_WINDOW: u32 = 200_000;
 /// Output room declared for API-key models.
 pub(crate) const MAX_OUTPUT_TOKENS: u32 = 128_000;
-/// Room kept below the window when compaction starts.
-pub(crate) const COMPACTION_RESERVE: u32 = 33_000;
 /// Refresh OAuth access tokens when within 60 seconds of expiry.
 const REFRESH_MARGIN_MS: u64 = 60_000;
 /// Client version advertised to ChatGPT's `/codex/models` endpoint so models
@@ -494,6 +492,16 @@ impl HarnessFactory for BuiltinHarness {
                         }
                         Err(err) => return Err(transport_error(err)),
                     };
+                    let mut catalog: Vec<_> = catalog
+                        .into_iter()
+                        .filter(|model| {
+                            model
+                                .visibility
+                                .as_deref()
+                                .is_none_or(|value| value == "list")
+                        })
+                        .collect();
+                    catalog.sort_by_key(|model| model.priority.unwrap_or(i64::MAX));
                     Ok(catalog
                         .into_iter()
                         .map(|model| {

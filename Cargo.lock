@@ -2392,7 +2392,7 @@ dependencies = [
 [[package]]
 name = "jimu-agent"
 version = "0.1.0"
-source = "git+https://github.com/what1f/jimu.git?rev=e10051cc47d435a2c948782dd23495316fe50fb4#e10051cc47d435a2c948782dd23495316fe50fb4"
+source = "git+https://github.com/what1f/jimu.git?rev=3196e2f36ed83d04ad2820a53f9d3276567e5cab#3196e2f36ed83d04ad2820a53f9d3276567e5cab"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -2408,7 +2408,7 @@ dependencies = [
 [[package]]
 name = "jimu-ai"
 version = "0.1.0"
-source = "git+https://github.com/what1f/jimu.git?rev=e10051cc47d435a2c948782dd23495316fe50fb4#e10051cc47d435a2c948782dd23495316fe50fb4"
+source = "git+https://github.com/what1f/jimu.git?rev=3196e2f36ed83d04ad2820a53f9d3276567e5cab#3196e2f36ed83d04ad2820a53f9d3276567e5cab"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2421,13 +2421,14 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.20",
+ "tracing",
  "uuid",
 ]
 
 [[package]]
 name = "jimu-codemode"
 version = "0.1.0"
-source = "git+https://github.com/what1f/jimu.git?rev=e10051cc47d435a2c948782dd23495316fe50fb4#e10051cc47d435a2c948782dd23495316fe50fb4"
+source = "git+https://github.com/what1f/jimu.git?rev=3196e2f36ed83d04ad2820a53f9d3276567e5cab#3196e2f36ed83d04ad2820a53f9d3276567e5cab"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -2442,7 +2443,7 @@ dependencies = [
 [[package]]
 name = "jimu-http"
 version = "0.1.0"
-source = "git+https://github.com/what1f/jimu.git?rev=e10051cc47d435a2c948782dd23495316fe50fb4#e10051cc47d435a2c948782dd23495316fe50fb4"
+source = "git+https://github.com/what1f/jimu.git?rev=3196e2f36ed83d04ad2820a53f9d3276567e5cab#3196e2f36ed83d04ad2820a53f9d3276567e5cab"
 dependencies = [
  "bytes",
  "futures-core",
@@ -2451,12 +2452,13 @@ dependencies = [
  "reqwest 0.12.28",
  "thiserror 2.0.20",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
 name = "jimu-kit"
 version = "0.1.0"
-source = "git+https://github.com/what1f/jimu.git?rev=e10051cc47d435a2c948782dd23495316fe50fb4#e10051cc47d435a2c948782dd23495316fe50fb4"
+source = "git+https://github.com/what1f/jimu.git?rev=3196e2f36ed83d04ad2820a53f9d3276567e5cab#3196e2f36ed83d04ad2820a53f9d3276567e5cab"
 dependencies = [
  "bytes",
  "futures-channel",
@@ -2476,7 +2478,7 @@ dependencies = [
 [[package]]
 name = "jimu-schema"
 version = "0.1.0"
-source = "git+https://github.com/what1f/jimu.git?rev=e10051cc47d435a2c948782dd23495316fe50fb4#e10051cc47d435a2c948782dd23495316fe50fb4"
+source = "git+https://github.com/what1f/jimu.git?rev=3196e2f36ed83d04ad2820a53f9d3276567e5cab#3196e2f36ed83d04ad2820a53f9d3276567e5cab"
 dependencies = [
  "serde",
  "serde_json",
@@ -2485,7 +2487,7 @@ dependencies = [
 [[package]]
 name = "jimu-session"
 version = "0.1.0"
-source = "git+https://github.com/what1f/jimu.git?rev=e10051cc47d435a2c948782dd23495316fe50fb4#e10051cc47d435a2c948782dd23495316fe50fb4"
+source = "git+https://github.com/what1f/jimu.git?rev=3196e2f36ed83d04ad2820a53f9d3276567e5cab#3196e2f36ed83d04ad2820a53f9d3276567e5cab"
 dependencies = [
  "futures-core",
  "futures-util",
@@ -2502,7 +2504,7 @@ dependencies = [
 [[package]]
 name = "jimu-tools"
 version = "0.1.0"
-source = "git+https://github.com/what1f/jimu.git?rev=e10051cc47d435a2c948782dd23495316fe50fb4#e10051cc47d435a2c948782dd23495316fe50fb4"
+source = "git+https://github.com/what1f/jimu.git?rev=3196e2f36ed83d04ad2820a53f9d3276567e5cab#3196e2f36ed83d04ad2820a53f9d3276567e5cab"
 dependencies = [
  "base64 0.22.1",
  "ego-tree",

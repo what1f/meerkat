@@ -1,6 +1,5 @@
 use crate::{
-    ActiveConnection, BuiltinHarness, COMPACTION_RESERVE, HARNESS_ID, MAX_OUTPUT_TOKENS,
-    classify_agent_failure,
+    ActiveConnection, BuiltinHarness, HARNESS_ID, MAX_OUTPUT_TOKENS, classify_agent_failure,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
@@ -576,7 +575,6 @@ pub(crate) async fn open_session(
         .with_store(store)
         .with_compaction(CompactionConfig {
             enabled: true,
-            compaction_reserve_tokens: Some(COMPACTION_RESERVE),
             ..CompactionConfig::default()
         });
     kit_config.enable_deferred_gateway = true;
