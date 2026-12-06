@@ -28,6 +28,10 @@ pub(crate) struct PersistedState {
     pub sessions: BTreeMap<String, PersistedSession>,
     pub accepted_assignments: BTreeMap<String, PersistedAssignment>,
     pub pending_events: BTreeMap<String, BTreeMap<u64, PersistedEvent>>,
+    #[serde(default)]
+    pub next_monitor_event_id: i64,
+    #[serde(default)]
+    pub pending_monitor_events: BTreeMap<i64, meerkat_protocol::MonitorEvent>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

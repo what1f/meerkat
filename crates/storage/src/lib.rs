@@ -11,6 +11,7 @@ mod attempt;
 mod error;
 mod execution;
 mod message;
+mod monitor;
 mod person;
 mod relocation;
 mod scheduling;
@@ -37,6 +38,7 @@ pub use message::{
     RecallTarget, RecentConversationView, RecentMessageView, ResourceMetadata, ResourceView,
     SnapshotChatView, SnapshotView,
 };
+pub use monitor::MonitorChatTarget;
 pub use person::{HumanTeamMemberView, PersonRecord, TeamRole};
 pub use relocation::{RelocationBrain, RelocationRecord, RelocationState};
 pub use schema::{RecoveryState, SqliteSettings};

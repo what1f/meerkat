@@ -82,6 +82,16 @@ pub enum DispatchReason {
         from: String,
         to: String,
     },
+    Monitor {
+        monitor_id: String,
+        name: String,
+        event_kind: String,
+        #[serde(default)]
+        exit_code: Option<i32>,
+        output_path: String,
+        #[serde(default)]
+        lines: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]

@@ -71,6 +71,17 @@ pub enum Script {
         arguments: Vec<String>,
         text: String,
     },
+    MonitorDriver {
+        name: String,
+        command: String,
+        notify: String,
+        #[serde(default)]
+        stall_seconds: Option<u64>,
+        #[serde(default)]
+        stop_on_stalled: bool,
+        #[serde(default)]
+        hold_second_mention: bool,
+    },
 }
 impl Script {
     pub fn reply(text: impl Into<String>) -> Self {

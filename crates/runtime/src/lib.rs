@@ -17,6 +17,7 @@ mod execution;
 mod figures;
 mod lifecycle;
 mod management;
+mod monitor;
 mod pairing;
 mod peer;
 mod prompt;

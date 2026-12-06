@@ -446,6 +446,7 @@ pub(super) async fn replay_pending(inner: &Inner, sender: &mpsc::Sender<MachineF
                 .await;
         }
     }
+    super::monitors::replay_pending(inner, sender).await;
 }
 
 pub(super) async fn replay_assignment_pending(inner: &Inner, key: &str) {

@@ -27,6 +27,7 @@ struct BrokerInner {
     pending_harness_tests: StdMutex<BTreeMap<String, PendingHarnessTest>>,
     pending_model_lists: StdMutex<BTreeMap<String, PendingModelList>>,
     pending_credentials: StdMutex<BTreeMap<String, PendingCredential>>,
+    pending_monitor_commands: StdMutex<BTreeMap<String, PendingMonitorCommand>>,
     pending_agent_deletions: StdMutex<BTreeMap<String, oneshot::Sender<Result<(), String>>>>,
     pending_agent_files:
         StdMutex<BTreeMap<String, oneshot::Sender<meerkat_protocol::AgentFilesResult>>>,
@@ -60,6 +61,24 @@ struct PendingCredential {
     machine_id: String,
     instance_id: String,
     response: oneshot::Sender<String>,
+}
+
+struct PendingMonitorCommand {
+    machine_id: String,
+    instance_id: String,
+    response: oneshot::Sender<meerkat_protocol::MonitorCommandResult>,
+}
+
+struct PendingMonitorCommandGuard<'a> {
+    inner: &'a BrokerInner,
+    id: String,
+}
+impl Drop for PendingMonitorCommandGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.inner.pending_monitor_commands.lock() {
+            pending.remove(&self.id);
+        }
+    }
 }
 
 struct PendingCredentialGuard<'a> {
@@ -127,6 +146,7 @@ impl MachineBroker {
                 pending_harness_tests: StdMutex::new(BTreeMap::new()),
                 pending_model_lists: StdMutex::new(BTreeMap::new()),
                 pending_credentials: StdMutex::new(BTreeMap::new()),
+                pending_monitor_commands: StdMutex::new(BTreeMap::new()),
                 pending_agent_deletions: StdMutex::new(BTreeMap::new()),
                 pending_agent_files: StdMutex::new(BTreeMap::new()),
             }),
@@ -211,6 +231,72 @@ impl MachineBroker {
 
     /// Store (`Some`) or remove (`None`) a Harness account on one Machine and
     /// wait for its acknowledgement. Errors are stable reason codes.
+    /// Execute a host-managed background monitor command on one Machine.
+    pub async fn monitor_command(
+        &self,
+        machine_id: &str,
+        agent: meerkat_protocol::AgentRef,
+        action: meerkat_protocol::MonitorAction,
+    ) -> Result<serde_json::Value, RuntimeError> {
+        let connection = self
+            .inner
+            .connections
+            .read()
+            .map_err(|_| RuntimeError::RuntimeLockPoisoned)?
+            .get(machine_id)
+            .cloned()
+            .ok_or_else(|| RuntimeError::Application("Machine is offline".into()))?;
+        if connection.revoked.load(Ordering::Acquire) {
+            return Err(RuntimeError::Application("Machine is offline".into()));
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let (sender, receiver) = oneshot::channel();
+        self.inner
+            .pending_monitor_commands
+            .lock()
+            .map_err(|_| RuntimeError::RuntimeLockPoisoned)?
+            .insert(
+                id.clone(),
+                PendingMonitorCommand {
+                    machine_id: machine_id.to_owned(),
+                    instance_id: connection.instance_id.clone(),
+                    response: sender,
+                },
+            );
+        let _pending = PendingMonitorCommandGuard {
+            inner: &self.inner,
+            id: id.clone(),
+        };
+        connection
+            .sender
+            .send(Ok(RuntimeFrame {
+                protocol_version: meerkat_protocol::PROTOCOL_VERSION,
+                frame: Some(runtime_frame::Frame::MonitorCommand(
+                    meerkat_protocol::MonitorCommand {
+                        request_id: id,
+                        agent: Some(agent),
+                        action,
+                    },
+                )),
+            }))
+            .await
+            .map_err(|_| RuntimeError::Application("Machine is offline".into()))?;
+        let result = tokio::time::timeout(std::time::Duration::from_secs(30), receiver)
+            .await
+            .map_err(|_| RuntimeError::Application("Monitor command timed out".into()))?
+            .map_err(|_| RuntimeError::Application("Machine is offline".into()))?;
+        if !result.ok {
+            let message = if result.error.trim().is_empty() {
+                "Monitor command failed".to_owned()
+            } else {
+                result.error
+            };
+            return Err(RuntimeError::Application(message));
+        }
+        serde_json::from_str(&result.payload_json)
+            .map_err(|error| RuntimeError::Application(format!("invalid monitor result: {error}")))
+    }
+
     pub async fn set_harness_credential(
         &self,
         machine_id: &str,
@@ -816,6 +902,90 @@ impl MachineBroker {
                 {
                     let _ = pending.response.send(result.result);
                 }
+            }
+            machine_frame::Frame::MonitorCommandResult(result) => {
+                let mut pending = self
+                    .inner
+                    .pending_monitor_commands
+                    .lock()
+                    .map_err(|_| RuntimeError::RuntimeLockPoisoned)?;
+                if pending.get(&result.request_id).is_some_and(|pending| {
+                    pending.machine_id == machine_id && pending.instance_id == instance_id
+                }) && let Some(pending) = pending.remove(&result.request_id)
+                {
+                    let _ = pending.response.send(result);
+                }
+            }
+            machine_frame::Frame::MonitorEvent(event) => {
+                let agent_ref = event.agent.as_ref().ok_or_else(|| {
+                    RuntimeError::Application("monitor event missing agent".into())
+                })?;
+                let workspace_id = meerkat_core::WorkspaceId::new(agent_ref.workspace_id.clone())
+                    .map_err(|error| RuntimeError::InvalidCore(error.to_string()))?;
+                let agent_id = meerkat_core::AgentId::new(agent_ref.agent_id.clone())
+                    .map_err(|error| RuntimeError::InvalidCore(error.to_string()))?;
+                let event_kind = crate::monitor::monitor_event_kind_str(event.kind).to_owned();
+                let reason = meerkat_storage::DispatchReason::Monitor {
+                    monitor_id: event.monitor_id.clone(),
+                    name: event.name.clone(),
+                    event_kind: event_kind.clone(),
+                    exit_code: event.exit_code,
+                    output_path: event.output_path.clone(),
+                    lines: event.lines.clone(),
+                };
+                let database = self.database()?;
+                let now = now_millis();
+                if let Some(inbox_item_id) = database
+                    .enqueue_monitor_event(
+                        &workspace_id,
+                        &agent_id,
+                        event.chat_id,
+                        event.event_id,
+                        &reason,
+                        now,
+                    )
+                    .await?
+                {
+                    let rendered = crate::monitor::render_monitor_event_markdown(
+                        &event.monitor_id,
+                        &event.name,
+                        &event_kind,
+                        event.exit_code,
+                        &event.output_path,
+                        &event.lines,
+                    );
+                    if let Some(delivery) = database
+                        .create_steer_delivery(
+                            &workspace_id,
+                            &agent_id,
+                            inbox_item_id,
+                            &rendered,
+                            now,
+                        )
+                        .await?
+                        && let Err(error) = self.deliver_steer(delivery).await
+                    {
+                        log::warn!(
+                            "[runtime] monitor steer delivery failed agent={agent_id} monitor={}: {error}",
+                            event.monitor_id
+                        );
+                    }
+                    database.wake();
+                }
+                let _ = self
+                    .send_to(
+                        machine_id,
+                        instance_id,
+                        RuntimeFrame {
+                            protocol_version: meerkat_protocol::PROTOCOL_VERSION,
+                            frame: Some(runtime_frame::Frame::MonitorEventAck(
+                                meerkat_protocol::MonitorEventAck {
+                                    event_id: event.event_id,
+                                },
+                            )),
+                        },
+                    )
+                    .await;
             }
             machine_frame::Frame::AssignmentResult(result) => {
                 let execution = result.execution.as_ref().ok_or_else(|| {

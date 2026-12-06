@@ -75,6 +75,19 @@ pub fn validate_runtime_frame(frame: &RuntimeFrame) -> Result<(), Status> {
             validate_request_id(&request.request_id)?;
             validate_agent_ref(request.agent.as_ref())
         }
+        Some(runtime_frame::Frame::MonitorCommand(request)) => {
+            validate_request_id(&request.request_id)?;
+            validate_agent_ref(request.agent.as_ref())
+        }
+        Some(runtime_frame::Frame::MonitorEventAck(ack)) => {
+            if ack.event_id <= 0 {
+                Err(Status::invalid_argument(
+                    "monitor_event_id_must_be_positive",
+                ))
+            } else {
+                Ok(())
+            }
+        }
         Some(_) => Ok(()),
         None => Err(Status::invalid_argument("unknown_runtime_frame")),
     }
@@ -129,6 +142,19 @@ impl MachineFrameValidator {
             }
             Some(machine_frame::Frame::AgentFilesResult(result)) => {
                 validate_request_id(&result.request_id)
+            }
+            Some(machine_frame::Frame::MonitorCommandResult(result)) => {
+                validate_request_id(&result.request_id)
+            }
+            Some(machine_frame::Frame::MonitorEvent(event)) => {
+                if event.event_id <= 0 {
+                    return Err(Status::invalid_argument(
+                        "monitor_event_id_must_be_positive",
+                    ));
+                }
+                validate_agent_ref(event.agent.as_ref())?;
+                require_text(&event.monitor_id, "monitor_id")?;
+                require_text(&event.name, "monitor_name")
             }
             Some(_) => Ok(()),
             None => Err(Status::invalid_argument("unknown_machine_frame")),

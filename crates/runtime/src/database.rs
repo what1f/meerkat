@@ -589,6 +589,28 @@ database_methods! {
         let w = w.to_owned();
         let a = a.to_owned();
     ] (&w, &a);
+    false resolve_monitor_chat(
+        workspace: &WorkspaceId,
+        agent: &AgentId,
+        execution_id: i64,
+        target: Option<(&ChannelId, &str)>,
+    ) -> meerkat_storage::MonitorChatTarget [
+        let workspace = workspace.to_owned();
+        let agent = agent.to_owned();
+        let target = target.map(|(channel, chat)| (channel.to_owned(), chat.to_owned()));
+    ] (&workspace, &agent, execution_id, target.as_ref().map(|(c, chat)| (c, chat.as_str())));
+    true enqueue_monitor_event(
+        workspace: &WorkspaceId,
+        agent: &AgentId,
+        preferred_chat_id: i64,
+        event_id: i64,
+        reason: &meerkat_storage::DispatchReason,
+        now: i64,
+    ) -> Option<i64> [
+        let workspace = workspace.to_owned();
+        let agent = agent.to_owned();
+        let reason = reason.to_owned();
+    ] (&workspace, &agent, preferred_chat_id, event_id, &reason, now);
     true create_steer_delivery(workspace_id: &WorkspaceId, agent_id: &AgentId, inbox_item_id: i64, rendered_markdown: &str, now: i64) -> Option<SteerDelivery> [let workspace_id=workspace_id.clone();let agent_id=agent_id.clone();let rendered_markdown=rendered_markdown.to_owned();] (&workspace_id,&agent_id,inbox_item_id,&rendered_markdown,now);
     false pending_steer_deliveries(
         machine_id: &str,

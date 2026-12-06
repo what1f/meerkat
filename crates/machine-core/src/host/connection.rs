@@ -422,6 +422,16 @@ async fn dispatch(
             )
             .await;
         }
+        Some(runtime_frame::Frame::MonitorCommand(command)) => {
+            spawn_task(
+                &inner,
+                super::monitors::handle_command(inner.clone(), command),
+            )
+            .await;
+        }
+        Some(runtime_frame::Frame::MonitorEventAck(ack)) => {
+            super::monitors::handle_event_ack(&inner, ack).await;
+        }
         Some(runtime_frame::Frame::ExecutionEventAck(ack)) => {
             if let Some(execution) = ack.execution {
                 let key = assignment_key(execution.execution_id, execution.attempt);

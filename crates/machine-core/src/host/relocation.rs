@@ -106,7 +106,11 @@ pub(super) async fn handle_release(
     request: meerkat_protocol::ReleaseAgentFiles,
 ) {
     let result = match agent(request.agent.as_ref()) {
-        Ok(agent) => release(&inner.root, agent).map(|()| Answer::default()),
+        Ok(agent) => {
+            let key = format!("{}/{}", agent.workspace_id, agent.agent_id);
+            inner.monitors.stop_all_for_agent(&key).await;
+            release(&inner.root, agent).map(|()| Answer::default())
+        }
         Err(error) => Err(error),
     };
     reply(&inner, request.request_id, result).await;

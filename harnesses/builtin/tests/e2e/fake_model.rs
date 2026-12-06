@@ -131,7 +131,22 @@ fn handle(stream: TcpStream, key: &str, recorded: &Mutex<Vec<Recorded>>) -> std:
     let mut deltas = Vec::new();
     let mut finish = "stop";
     if last["role"] == "tool" {
-        if user.contains("DEFERRED_UPDATE") {
+        if user.contains("BG_SLEEP") {
+            if trailing_tool_text.contains("session_id")
+                && !trailing_tool_text.contains("Woke")
+                && !trailing_tool_text.contains("Slept")
+            {
+                let sleep_args = json!({"duration_ms": 30_000}).to_string();
+                deltas.push(json!({"role":"assistant","tool_calls":[
+                    {"index":0,"id":"call_bg_sleep","type":"function","function":{"name":"sleep","arguments":sleep_args}}
+                ]}));
+                finish = "tool_calls";
+            } else {
+                deltas.push(json!({"role":"assistant","content":"bg-woken"}));
+            }
+        } else if user.contains("BG_DETACH") {
+            deltas.push(json!({"role":"assistant","content":"bg-detached"}));
+        } else if user.contains("DEFERRED_UPDATE") {
             if trailing_tool_text.contains("reported-ok") && trailing_tool_text.contains("audit-ok")
             {
                 deltas.push(json!({"role":"assistant","content":"deferred-updated-ok"}));
@@ -172,6 +187,28 @@ fn handle(stream: TcpStream, key: &str, recorded: &Mutex<Vec<Recorded>>) -> std:
             deltas.push(json!({"role":"assistant","content":"tool said: "}));
             deltas.push(json!({"content": text(&last)}));
         }
+    } else if any_user("BG_SLEEP") && user.contains("<shell_event") {
+        deltas.push(json!({"role":"assistant","content":"bg-shell-event-received"}));
+    } else if user.contains("BG_SLEEP") {
+        let exec_args = json!({
+            "command": "sleep 0.25 && echo bg-shell-done",
+            "background": true
+        })
+        .to_string();
+        deltas.push(json!({"role":"assistant","tool_calls":[
+            {"index":0,"id":"call_bg_exec","type":"function","function":{"name":"exec_command","arguments":exec_args}}
+        ]}));
+        finish = "tool_calls";
+    } else if user.contains("BG_DETACH") {
+        let exec_args = json!({
+            "command": "sleep 30",
+            "background": true
+        })
+        .to_string();
+        deltas.push(json!({"role":"assistant","tool_calls":[
+            {"index":0,"id":"call_bg_detach","type":"function","function":{"name":"exec_command","arguments":exec_args}}
+        ]}));
+        finish = "tool_calls";
     } else if user.contains("DEFERRED_UPDATE") {
         let search_args = json!({"query": "select:report,audit"}).to_string();
         deltas.push(json!({"role":"assistant","tool_calls":[

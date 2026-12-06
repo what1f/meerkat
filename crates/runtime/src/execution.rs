@@ -886,6 +886,11 @@ fn trigger_reason_name(reason: &DispatchReason) -> String {
         DispatchReason::Custom { name, .. } => format!("custom:{name}"),
         DispatchReason::Timer { timer_id, .. } => format!("timer:{timer_id}"),
         DispatchReason::Moved { .. } => "moved".to_owned(),
+        DispatchReason::Monitor {
+            monitor_id,
+            event_kind,
+            ..
+        } => format!("monitor:{monitor_id}:{event_kind}"),
     }
 }
 
@@ -1000,6 +1005,24 @@ fn render_snapshot(snapshot: &SnapshotView) -> String {
                 )),
                 DispatchReason::Moved { from, to } => {
                     markdown.push_str(&format!("\n- 你刚从「{from}」工区搬到了「{to}」工区。"))
+                }
+                DispatchReason::Monitor {
+                    monitor_id,
+                    name,
+                    event_kind,
+                    exit_code,
+                    output_path,
+                    lines,
+                } => {
+                    markdown.push_str("\n- ");
+                    markdown.push_str(&crate::monitor::render_monitor_event_markdown(
+                        monitor_id,
+                        name,
+                        event_kind,
+                        *exit_code,
+                        output_path,
+                        lines,
+                    ));
                 }
                 _ => {}
             }

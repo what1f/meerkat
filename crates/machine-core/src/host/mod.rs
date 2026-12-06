@@ -9,6 +9,7 @@ mod files;
 mod harness_test;
 mod liveness;
 mod models;
+mod monitors;
 mod proxy;
 mod records;
 mod relocation;
@@ -343,10 +344,12 @@ impl Machine {
         let resource_http = resource_http
             .build()
             .map_err(|error| MachineError::Resource(error.to_string()))?;
+        let monitors = monitors::MonitorManager::new(&root);
         let inner = Arc::new(Inner {
             cli_versions,
             session_idle_timeout: self.session_idle_timeout,
             idle_sessions: Mutex::new(HashMap::new()),
+            monitors,
             resource_http,
             liveness: self.liveness,
             config: self.config,
@@ -374,6 +377,7 @@ impl Machine {
             persistence_failed: AtomicBool::new(false),
             stop_tx,
         });
+        inner.monitors.reconcile(&inner).await;
         let handle = MachineHandle {
             inner: inner.clone(),
             join: Arc::new(Mutex::new(None)),
@@ -463,6 +467,7 @@ impl MachineHandle {
                 let _ = task.await;
             }
         }
+        inner.monitors.shutdown().await;
         sessions::close_all(inner).await;
     }
 }
@@ -504,6 +509,7 @@ struct Inner {
     cli_versions: cli_versions::CliVersions,
     session_idle_timeout: Duration,
     idle_sessions: Mutex<HashMap<String, sessions::IdleSession>>,
+    monitors: monitors::MonitorManager,
     resource_http: reqwest::Client,
     liveness: ExecutionLiveness,
     output_records: OutputRecordPolicy,

@@ -63,21 +63,39 @@ pub(super) async fn retain(
     let weak = Arc::downgrade(inner);
     let timeout = inner.session_idle_timeout;
     tokio::spawn(async move {
-        tokio::time::sleep(timeout).await;
-        let Some(inner) = weak.upgrade() else { return };
-        let expired = {
-            let mut sessions = inner.idle_sessions.lock().await;
-            if sessions
-                .get(&agent_key)
-                .is_some_and(|entry| entry.idle_since == idle_since)
-            {
-                sessions.remove(&agent_key)
-            } else {
-                None
+        loop {
+            tokio::time::sleep(timeout).await;
+            let Some(inner) = weak.upgrade() else { return };
+            let (still_same, busy_session) = {
+                let sessions = inner.idle_sessions.lock().await;
+                let Some(entry) = sessions
+                    .get(&agent_key)
+                    .filter(|entry| entry.idle_since == idle_since)
+                else {
+                    return;
+                };
+                (true, entry.session.has_active_background_work())
+            };
+            if !still_same {
+                return;
             }
-        };
-        if let Some(expired) = expired {
-            let _ = expired.session.close().await;
+            if busy_session || inner.monitors.has_running_for_agent(&agent_key).await {
+                continue;
+            }
+            let expired = {
+                let mut sessions = inner.idle_sessions.lock().await;
+                if sessions.get(&agent_key).is_some_and(|entry| {
+                    entry.idle_since == idle_since && !entry.session.has_active_background_work()
+                }) {
+                    sessions.remove(&agent_key)
+                } else {
+                    None
+                }
+            };
+            if let Some(expired) = expired {
+                let _ = expired.session.close().await;
+            }
+            return;
         }
     });
 }

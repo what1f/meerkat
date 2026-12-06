@@ -211,3 +211,11 @@ prerequisites = "None"
 classification = "hermetic"
 unattended = "yes"
 status = "implemented"
+
+[package.metadata.meerkat.e2e-additional.system-monitor]
+command = "cargo test -p meerkat-system-e2e --test e2e monitor_e2e::"
+scenario = "Start host-managed background monitors across turns through monitor_start, monitor_list, monitor_read, and monitor_stop: wake idle Agents across turns on line batches, stalls, exits, and Machine restart reconciliation, and steer an active turn when a monitor emits while busy."
+prerequisites = "None"
+classification = "hermetic"
+unattended = "yes"
+status = "implemented"

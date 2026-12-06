@@ -495,11 +495,19 @@ async fn scenario(db: &Path) -> Result<(), String> {
         )?;
     }
     ensure(
-        assignments[0].tools.len() == 11
-            && ["timer_set", "timer_list", "timer_cancel"]
-                .iter()
-                .all(|name| assignments[0].tools.iter().any(|tool| &tool.name == name)),
-        "standard, timer and dynamic tools",
+        assignments[0].tools.len() == 15
+            && [
+                "timer_set",
+                "timer_list",
+                "timer_cancel",
+                "monitor_start",
+                "monitor_list",
+                "monitor_read",
+                "monitor_stop",
+            ]
+            .iter()
+            .all(|name| assignments[0].tools.iter().any(|tool| &tool.name == name)),
+        "standard, timer, monitor and dynamic tools",
     )?;
     ensure(assignments[0].cli_commands.len() == 1, "dynamic cli")?;
     let provider_contexts = state_a.runtime_contexts.lock().map_err(err)?.clone();

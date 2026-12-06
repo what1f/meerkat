@@ -422,6 +422,8 @@ pub enum MachinePayload {
     TestHarnessResult(TestHarnessResult),
     ListModelsResult(ListModelsResult),
     SetHarnessCredentialResult(SetHarnessCredentialResult),
+    MonitorCommandResult(MonitorCommandResult),
+    MonitorEvent(MonitorEvent),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Eq)]
@@ -444,6 +446,8 @@ pub enum RuntimePayload {
     TestHarness(TestHarness),
     ListModels(ListModels),
     SetHarnessCredential(SetHarnessCredential),
+    MonitorCommand(MonitorCommand),
+    MonitorEventAck(MonitorEventAck),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -512,4 +516,88 @@ pub struct ListModelsResult {
 pub struct TestHarnessResult {
     pub request_id: String,
     pub result: crate::management::TestHarnessResponse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MonitorNotifyMode {
+    Lines,
+    Exit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum MonitorAction {
+    Start {
+        name: String,
+        command: String,
+        #[serde(default)]
+        cwd: Option<String>,
+        notify: MonitorNotifyMode,
+        timeout_seconds: u64,
+        #[serde(default)]
+        stall_seconds: Option<u64>,
+        chat_id: i64,
+        channel_id: String,
+        provider_chat_id: String,
+        #[serde(default)]
+        environment: Vec<EnvironmentVariable>,
+    },
+    List,
+    Read {
+        monitor_id: String,
+        tail_lines: u32,
+    },
+    Stop {
+        monitor_id: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonitorCommand {
+    pub request_id: String,
+    pub agent: Option<AgentRef>,
+    pub action: MonitorAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonitorCommandResult {
+    pub request_id: String,
+    pub ok: bool,
+    pub payload_json: String,
+    pub error: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MonitorEventKind {
+    Lines,
+    Stalled,
+    Exited,
+    Timeout,
+    Flood,
+    Restarted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonitorEvent {
+    pub event_id: i64,
+    pub agent: Option<AgentRef>,
+    pub chat_id: i64,
+    pub channel_id: String,
+    pub provider_chat_id: String,
+    pub monitor_id: String,
+    pub name: String,
+    pub kind: MonitorEventKind,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    pub output_path: String,
+    #[serde(default)]
+    pub lines: Vec<String>,
+    pub occurred_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonitorEventAck {
+    pub event_id: i64,
 }

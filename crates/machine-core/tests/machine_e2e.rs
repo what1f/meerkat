@@ -1442,6 +1442,205 @@ async fn idle_sessions_reuse_rotate_credentials_expire_and_close() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn running_monitor_keeps_idle_session_alive_until_stopped() {
+    let temp = tempfile::Builder::new()
+        .prefix("lk-mon-idle-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = temp.path().join("run");
+    let root = temp.path().join("workspaces");
+    let agent_home = agent_directory(&root, "alpha_team", "monidle").unwrap();
+    fs::create_dir_all(&agent_home).unwrap();
+    let log = agent_home.canonicalize().unwrap().join("plugin.jsonl");
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let peer = Peer::new(tx);
+    let (server_stop, stopped) = oneshot::channel();
+    let server = tokio::spawn(ws::serve_local(
+        socket.clone(),
+        peer.clone(),
+        TransportConfig::default(),
+        async {
+            let _ = stopped.await;
+        },
+    ));
+    wait_socket(&socket).await;
+    let source = format!(
+        r#"
+      const log = {};
+      function record(kind) {{
+        let prior = ""; try {{ prior = ctx.read(log); }} catch {{}}
+        ctx.write(log, prior + JSON.stringify({{kind}}) + "\n");
+      }}
+      function open(r) {{ const id = r.native_session_id || ctx.uuid(); ctx.bindSession(id); record("open"); return {{native_session_id:id}}; }}
+      defineHarness({{
+        apiVersion:1, id:"pi", displayName:"Pi", reuseSession:true,
+        probe() {{ return {{info:{{harness_id:"pi",display_name:"Pi"}},availability:"available",version:"1",capabilities:["resume"]}}; }},
+        models() {{ return []; }},
+        start:open, resume:open,
+        rebind() {{ record("rebind"); }},
+        execute() {{ completed("OK"); }},
+        close() {{ record("close"); }}
+      }});
+    "#,
+        serde_json::to_string(&log).unwrap()
+    );
+    let factory = meerkat_harness::JsHarnessFactory::new("pi", "Pi", source).unwrap();
+    let mut machine = Machine::new(MachineConfig {
+        machine_id: "mon-idle-machine".into(),
+        instance_id: "mon-idle-instance".into(),
+        workspace_root: root.display().to_string(),
+        reconnect: Default::default(),
+    })
+    .with_device_credential(meerkat_protocol::link::discover(&socket).unwrap().1)
+    .with_capability_cli("/usr/bin/true")
+    .with_session_idle_timeout(Duration::from_millis(300));
+    machine
+        .register_harness(RegisteredHarness::new(
+            factory,
+            NativeHarnessConfig {
+                harness_id: "pi".into(),
+                model: ModelRef::new("fixture", "fixture"),
+                cli_path: "/usr/bin/true".into(),
+                thinking_level: "low".into(),
+                config_fingerprint: "probe".into(),
+                launch_arguments: vec![],
+                environment: Default::default(),
+            },
+        ))
+        .unwrap();
+    let (machine_stop, stopped) = oneshot::channel();
+    let host = tokio::spawn(machine.run(socket, async {
+        let _ = stopped.await;
+    }));
+    let records = || -> Vec<serde_json::Value> {
+        fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+
+    peer.send(runtime_assign(
+        201,
+        "monidle",
+        "logical-mon",
+        "fp",
+        "hello",
+        vec![],
+        "",
+    ))
+    .await;
+    let events = collect_terminal(&peer, &mut rx, 201, true).await;
+    assert_eq!(
+        events.last().unwrap().kind,
+        ExecutionEventKind::Completed as i32
+    );
+    peer.send(RuntimeFrame {
+        protocol_version: meerkat_protocol::PROTOCOL_VERSION,
+        frame: Some(runtime_frame::Frame::MonitorCommand(
+            meerkat_protocol::MonitorCommand {
+                request_id: "mon-start-1".into(),
+                agent: Some(AgentRef {
+                    workspace_id: "alpha_team".into(),
+                    agent_id: "monidle".into(),
+                }),
+                action: meerkat_protocol::MonitorAction::Start {
+                    name: "keep-alive".into(),
+                    command: "sleep 60".into(),
+                    cwd: None,
+                    notify: meerkat_protocol::MonitorNotifyMode::Exit,
+                    timeout_seconds: 60,
+                    stall_seconds: Some(0),
+                    chat_id: 1,
+                    channel_id: "group_chat".into(),
+                    provider_chat_id: "chat-1".into(),
+                    environment: vec![],
+                },
+            },
+        )),
+    })
+    .await;
+    let monitor_id = timeout(STEP, async {
+        loop {
+            let frame = rx.recv().await.unwrap();
+            if let Some(machine_frame::Frame::MonitorCommandResult(result)) = frame.frame
+                && result.request_id == "mon-start-1"
+            {
+                assert!(result.ok, "monitor start failed: {}", result.error);
+                let payload: serde_json::Value =
+                    serde_json::from_str(&result.payload_json).unwrap();
+                return payload["id"].as_str().unwrap().to_owned();
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    // Wait well past the 300ms idle timeout: the running monitor must keep the idle session open.
+    tokio::time::sleep(Duration::from_millis(750)).await;
+    assert_eq!(
+        records().iter().filter(|e| e["kind"] == "close").count(),
+        0,
+        "idle session must not be evicted while a monitor is running"
+    );
+    // Next turn still rebinds the cached session instead of opening a fresh one.
+    peer.send(runtime_assign(
+        202,
+        "monidle",
+        "logical-mon",
+        "fp",
+        "second",
+        vec![],
+        "",
+    ))
+    .await;
+    let events = collect_terminal(&peer, &mut rx, 202, true).await;
+    assert_eq!(
+        events.last().unwrap().kind,
+        ExecutionEventKind::Completed as i32
+    );
+    assert_eq!(records().iter().filter(|e| e["kind"] == "open").count(), 1);
+    assert_eq!(
+        records().iter().filter(|e| e["kind"] == "rebind").count(),
+        1
+    );
+
+    // Stop the monitor and verify the idle session is then evicted after the idle timeout.
+    peer.send(RuntimeFrame {
+        protocol_version: meerkat_protocol::PROTOCOL_VERSION,
+        frame: Some(runtime_frame::Frame::MonitorCommand(
+            meerkat_protocol::MonitorCommand {
+                request_id: "mon-stop-1".into(),
+                agent: Some(AgentRef {
+                    workspace_id: "alpha_team".into(),
+                    agent_id: "monidle".into(),
+                }),
+                action: meerkat_protocol::MonitorAction::Stop { monitor_id },
+            },
+        )),
+    })
+    .await;
+    timeout(STEP, async {
+        loop {
+            let frame = rx.recv().await.unwrap();
+            if let Some(machine_frame::Frame::MonitorCommandResult(result)) = frame.frame
+                && result.request_id == "mon-stop-1"
+            {
+                assert!(result.ok, "monitor stop failed: {}", result.error);
+                return;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    wait_for(|| records().iter().any(|e| e["kind"] == "close")).await;
+    machine_stop.send(()).unwrap();
+    timeout(STEP, host).await.unwrap().unwrap().unwrap();
+    server_stop.send(()).unwrap();
+    timeout(STEP, server).await.unwrap().unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cli_versions_are_detected_saved_and_refreshed() {
     let temp = tempfile::Builder::new()
         .prefix("lk-ver-")

@@ -44,3 +44,6 @@ mod harness_test_e2e;
 
 #[path = "../builtin_sign_in_e2e.rs"]
 mod builtin_sign_in_e2e;
+
+#[path = "../monitor_e2e.rs"]
+mod monitor_e2e;

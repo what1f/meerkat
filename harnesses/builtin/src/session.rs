@@ -19,8 +19,9 @@ use jimu_kit::{
 };
 use jimu_session::{CompactionConfig, JsonlSessionStore, SessionError};
 use jimu_tools::{
-    BuiltinToolKind, BuiltinToolSet, EnvProvider, ExecCommandTool, ProcessSessionManager, WakeGate,
-    WebFetchConfig, WebFetchTool, WorkspaceTools, WorkspaceToolsConfig, WriteStdinTool,
+    BackgroundEventCallback, BackgroundToolEvent, BuiltinToolKind, BuiltinToolSet, EnvProvider,
+    ExecCommandTool, ProcessSessionManager, SleepTool, WakeGate, WebFetchConfig, WebFetchTool,
+    WorkspaceTools, WorkspaceToolsConfig, WriteStdinTool, format_background_events_xml,
 };
 use meerkat_harness::{
     AgentEvent, AgentEventKind, AgentEventStream, CancelReceipt, CloseReceipt, ExecuteRequest,
@@ -32,7 +33,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
@@ -80,6 +82,7 @@ struct SessionState {
     inner: Mutex<SessionInner>,
     pending_tools: Mutex<HashMap<String, oneshot::Sender<ToolResultRequest>>>,
     applied_tool_results: Mutex<HashMap<String, Value>>,
+    pending_background_events: Mutex<Vec<BackgroundToolEvent>>,
 }
 
 impl SessionState {
@@ -98,6 +101,7 @@ impl SessionState {
             }),
             pending_tools: Mutex::new(HashMap::new()),
             applied_tool_results: Mutex::new(HashMap::new()),
+            pending_background_events: Mutex::new(Vec::new()),
         }
     }
 
@@ -525,9 +529,40 @@ pub(crate) async fn open_session(
         .with_env_provider(env_provider);
     let mut builtin_tools = WorkspaceTools::build(ws_config.clone());
 
-    let processes = ProcessSessionManager::new(Arc::new(ws_config), WakeGate::new(), None);
+    let wake_gate = WakeGate::new();
+    let kit_slot: Arc<OnceLock<Weak<KitSession>>> = Arc::new(OnceLock::new());
+    let bg_state = Arc::clone(&state);
+    let bg_kit_slot = Arc::clone(&kit_slot);
+    let bg_event_seq = Arc::new(AtomicU64::new(1));
+    let bg_callback: BackgroundEventCallback = Arc::new(move |event: BackgroundToolEvent| {
+        let mut inner = bg_state.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.closing || inner.health == SessionHealth::Closed {
+            return;
+        }
+        if let Some(turn) = inner.active.as_mut()
+            && turn.cancel_reason.is_none()
+            && let Some(kit) = bg_kit_slot.get().and_then(Weak::upgrade)
+        {
+            let delivery_id = format!("bg-shell-{}", bg_event_seq.fetch_add(1, Ordering::Relaxed));
+            let xml = format_background_events_xml(&[event]);
+            turn.pending_steers
+                .push_back((delivery_id.clone(), xml.clone()));
+            kit.steer(delivery_id, xml);
+        } else {
+            drop(inner);
+            bg_state
+                .pending_background_events
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(event);
+        }
+    });
+
+    let processes =
+        ProcessSessionManager::new(Arc::new(ws_config), wake_gate.clone(), Some(bg_callback));
     builtin_tools.push(Arc::new(ExecCommandTool::new(processes.clone())));
     builtin_tools.push(Arc::new(WriteStdinTool::new(processes.clone())));
+    builtin_tools.push(Arc::new(SleepTool::new(wake_gate)));
     builtin_tools.push(Arc::new(WebFetchTool::new(
         transport_dyn,
         WebFetchConfig::default(),
@@ -620,9 +655,12 @@ pub(crate) async fn open_session(
         kit.reload_instructions();
     }
 
+    let kit = Arc::new(kit);
+    let _ = kit_slot.set(Arc::downgrade(&kit));
+
     Ok(Box::new(BuiltinSession {
         harness,
-        kit: Arc::new(kit),
+        kit,
         processes,
         resident_names,
         state,
@@ -732,6 +770,10 @@ impl HarnessSession for BuiltinSession {
         None
     }
 
+    fn has_active_background_work(&self) -> bool {
+        !self.processes.list_running().is_empty()
+    }
+
     fn execute<'a>(&'a self, request: ExecuteRequest) -> HarnessFuture<'a, AgentEventStream> {
         Box::pin(async move {
             let (tx, rx) = mpsc::unbounded_channel();
@@ -770,7 +812,22 @@ impl HarnessSession for BuiltinSession {
 
             let kit = Arc::clone(&self.kit);
             let state = Arc::clone(&self.state);
-            let input = request.input;
+            let queued_events = std::mem::take(
+                &mut *self
+                    .state
+                    .pending_background_events
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()),
+            );
+            let input = if queued_events.is_empty() {
+                request.input
+            } else {
+                format!(
+                    "{}\n\n{}",
+                    format_background_events_xml(&queued_events),
+                    request.input
+                )
+            };
 
             tokio::spawn(async move {
                 drive_turn(kit, state, input).await;

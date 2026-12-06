@@ -54,6 +54,26 @@ pub(crate) fn standard_tool_definitions() -> Vec<ToolDefinition> {
             "Cancel one of your timers.",
             r#"{"type":"object","required":["timer_id"],"properties":{"timer_id":{"type":"integer"}},"additionalProperties":false}"#,
         ),
+        (
+            "monitor_start",
+            "Run a background command or event stream that persists across turns and wakes you on output, stall, or exit.",
+            r#"{"type":"object","required":["name","command"],"properties":{"name":{"type":"string","description":"简短任务名，如 spindle-fix-auth 或 cargo-build。"},"command":{"type":"string","description":"要在后台执行的 shell 命令。"},"notify":{"type":"string","enum":["lines","exit"],"description":"lines：每批 stdout 新行唤醒（默认，适合事件流）；exit：仅在退出或长时间无输出卡住时唤醒（适合长构建/测试）。"},"cwd":{"type":"string","description":"工作目录，默认你的主目录。"},"timeout_seconds":{"type":"integer","minimum":1,"maximum":86400,"description":"超时秒数，默认 1800。"},"stall_seconds":{"type":"integer","minimum":0,"maximum":3600,"description":"无输出卡住检测阈值秒数（0 禁用；exit 模式默认 45 秒）。"},"channel_id":{"type":"string","description":"可选，唤醒关联的 channel_id，需与 chat_id 同时提供；省略默认当前会话。"},"chat_id":{"type":"string","description":"可选，唤醒关联的 chat_id，需与 channel_id 同时提供；省略默认当前会话。"}},"additionalProperties":false}"#,
+        ),
+        (
+            "monitor_list",
+            "List your running background monitors and their log paths.",
+            r#"{"type":"object","additionalProperties":false}"#,
+        ),
+        (
+            "monitor_read",
+            "Read status and recent log lines of a background monitor.",
+            r#"{"type":"object","required":["id"],"properties":{"id":{"type":"string"},"tail_lines":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false}"#,
+        ),
+        (
+            "monitor_stop",
+            "Stop one of your running background monitors.",
+            r#"{"type":"object","required":["id"],"properties":{"id":{"type":"string"}},"additionalProperties":false}"#,
+        ),
     ]
     .into_iter()
     .map(|(name, description, input_schema_json)| ToolDefinition {
@@ -718,6 +738,15 @@ async fn invoke_standard_tool(
         name if name.starts_with("timer_") => {
             match application
                 .invoke_timer_tool(name, validated, arguments)
+                .await?
+            {
+                Some(result) => result,
+                None => return Ok(None),
+            }
+        }
+        name if name.starts_with("monitor_") => {
+            match application
+                .invoke_monitor_tool(name, validated, arguments)
                 .await?
             {
                 Some(result) => result,

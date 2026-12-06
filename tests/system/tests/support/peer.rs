@@ -341,6 +341,178 @@ fn main() {
                             .expect("Agent capability");
                         (text, 0)
                     }
+                    Script::MonitorDriver {
+                        name,
+                        command: monitor_cmd,
+                        notify,
+                        stall_seconds,
+                        stop_on_stalled,
+                        hold_second_mention,
+                    } => {
+                        let chat_input = input
+                            .split("\n\n### ")
+                            .nth(1)
+                            .expect("monitor driver chat block");
+                        let channel = chat_input
+                            .split("channel_id=")
+                            .nth(1)
+                            .expect("snapshot channel")
+                            .split('，')
+                            .next()
+                            .expect("channel")
+                            .to_owned();
+                        let chat = chat_input
+                            .split("chat_id=")
+                            .nth(1)
+                            .expect("snapshot chat")
+                            .split('）')
+                            .next()
+                            .expect("chat")
+                            .to_owned();
+                        let id_file = std::path::PathBuf::from("monitor-driver-id.txt");
+                        let reply_text = if input.contains("后台监控") {
+                            let monitor_id = std::fs::read_to_string(&id_file)
+                                .unwrap_or_default()
+                                .trim()
+                                .to_owned();
+                            if input.contains("有新输出") {
+                                let listed = runtime
+                                    .block_on(meerkat_cli::execute_from_environment(vec![
+                                        "invoke".into(),
+                                        "monitor_list".into(),
+                                        "--arguments-json".into(),
+                                        "{}".into(),
+                                    ]))
+                                    .expect("monitor_list")
+                                    .to_string();
+                                assert!(
+                                    listed.contains(&monitor_id),
+                                    "monitor_list must include active id {monitor_id}: {listed}"
+                                );
+                                let read_out = runtime
+                                    .block_on(meerkat_cli::execute_from_environment(vec![
+                                        "invoke".into(),
+                                        "monitor_read".into(),
+                                        "--arguments-json".into(),
+                                        json!({"id": monitor_id, "tail_lines": 20}).to_string(),
+                                    ]))
+                                    .expect("monitor_read")
+                                    .to_string();
+                                assert!(
+                                    read_out.contains("event-alpha"),
+                                    "monitor_read must contain log output: {read_out}"
+                                );
+                                "monitor-lines-ok".to_owned()
+                            } else if input.contains("长时间无输出") {
+                                if *stop_on_stalled {
+                                    let stopped = runtime
+                                        .block_on(meerkat_cli::execute_from_environment(vec![
+                                            "invoke".into(),
+                                            "monitor_stop".into(),
+                                            "--arguments-json".into(),
+                                            json!({"id": monitor_id}).to_string(),
+                                        ]))
+                                        .expect("monitor_stop")
+                                        .to_string();
+                                    assert!(
+                                        stopped.contains("\"stopped\":true"),
+                                        "monitor_stop result: {stopped}"
+                                    );
+                                    let listed = runtime
+                                        .block_on(meerkat_cli::execute_from_environment(vec![
+                                            "invoke".into(),
+                                            "monitor_list".into(),
+                                            "--arguments-json".into(),
+                                            "{}".into(),
+                                        ]))
+                                        .expect("monitor_list after stop")
+                                        .to_string();
+                                    assert!(
+                                        !listed.contains(&monitor_id),
+                                        "stopped monitor must disappear from list: {listed}"
+                                    );
+                                }
+                                "monitor-stalled-stopped".to_owned()
+                            } else if input.contains("因工作机重启已中断") {
+                                "monitor-restarted".to_owned()
+                            } else if input.contains("已退出") {
+                                let read_out = runtime
+                                    .block_on(meerkat_cli::execute_from_environment(vec![
+                                        "invoke".into(),
+                                        "monitor_read".into(),
+                                        "--arguments-json".into(),
+                                        json!({"id": monitor_id, "tail_lines": 20}).to_string(),
+                                    ]))
+                                    .expect("monitor_read after exit")
+                                    .to_string();
+                                assert!(
+                                    read_out.contains("\"status\":\"exited\""),
+                                    "monitor_read after exit: {read_out}"
+                                );
+                                "monitor-exited-ok".to_owned()
+                            } else {
+                                "monitor-event-other".to_owned()
+                            }
+                        } else if *hold_second_mention && id_file.exists() {
+                            let release =
+                                std::env::var("MEERKAT_SYSTEM_RELEASE").expect("release gate");
+                            while !std::path::Path::new(&release).exists() {
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            "busy-turn-done".to_owned()
+                        } else {
+                            let mut args = json!({
+                                "name": name,
+                                "command": monitor_cmd,
+                                "notify": notify,
+                            });
+                            if let Some(stall) = stall_seconds {
+                                args["stall_seconds"] = json!(stall);
+                            }
+                            let parsed = runtime
+                                .block_on(meerkat_cli::execute_from_environment(vec![
+                                    "invoke".into(),
+                                    "monitor_start".into(),
+                                    "--arguments-json".into(),
+                                    args.to_string(),
+                                ]))
+                                .expect("monitor_start");
+                            assert_eq!(parsed["success"], true, "monitor_start failed: {parsed}");
+                            let monitor_id = parsed["structured_content"]["id"]
+                                .as_str()
+                                .expect("monitor id in output")
+                                .to_owned();
+                            std::fs::write(&id_file, &monitor_id).expect("save monitor id");
+                            "monitor-started".to_owned()
+                        };
+                        let key = format!(
+                            "monitor-reply-{}",
+                            std::env::var("MEERKAT_EXECUTION_ID").unwrap_or_else(|_| "0".into())
+                        );
+                        let result = runtime
+                            .block_on(retry_capability(
+                                vec![
+                                    "send".into(),
+                                    "--channel".into(),
+                                    channel,
+                                    "--chat".into(),
+                                    chat,
+                                    "--content".into(),
+                                    reply_text,
+                                    "--force".into(),
+                                    "--idempotency-key".into(),
+                                    key,
+                                ],
+                                Duration::from_secs(10),
+                            ))
+                            .expect("send monitor reply");
+                        assert_eq!(result["accepted"], true, "unexpected send output: {result}");
+                        event(
+                            &mut sequence,
+                            json!({"kind":"completed","final_output":"OK"}),
+                        );
+                        continue;
+                    }
                 };
                 std::thread::sleep(Duration::from_millis(delay));
                 // Use the real Agent capability entry point. A terminal Harness

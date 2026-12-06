@@ -550,6 +550,11 @@ pub trait HarnessSession: Send + Sync {
     fn process_group_id(&self) -> Option<u32> {
         None
     }
+    /// Whether this session still owns active in-flight background work (for
+    /// example a detached shell process) that must prevent idle eviction.
+    fn has_active_background_work(&self) -> bool {
+        false
+    }
 
     fn execute<'a>(&'a self, request: ExecuteRequest) -> HarnessFuture<'a, AgentEventStream>;
     fn steer<'a>(&'a self, delivery_id: String, input: String) -> HarnessFuture<'a, SteerReceipt>;

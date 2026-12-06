@@ -141,7 +141,10 @@ fn steer_delivery_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SteerDelivery
         machine_instance_id: row.get(4)?,
         rendered_markdown: row.get(5)?,
         created_at: row.get(6)?,
-        resources: serde_json::from_str(&row.get::<_, String>(7)?).map_err(|error| {
+        resources: serde_json::from_str(
+            row.get::<_, Option<String>>(7)?.as_deref().unwrap_or("[]"),
+        )
+        .map_err(|error| {
             rusqlite::Error::FromSqlConversionFailure(
                 7,
                 rusqlite::types::Type::Text,
@@ -714,7 +717,7 @@ impl Storage {
             params![execution_id,attempt,inbox_item_id,machine_id,machine_instance_id,rendered_markdown,now],
         )?;
         let delivery = transaction.query_row(
-            "SELECT steer_delivery_id,execution_id,attempt,machine_id,machine_instance_id,rendered_markdown,created_at,(SELECT m.resources_json FROM agent_inbox_items i JOIN messages m ON m.message_id=i.source_id WHERE i.inbox_item_id=steer_deliveries.inbox_item_id) FROM steer_deliveries WHERE execution_id=?1 AND attempt=?2 AND inbox_item_id=?3",
+            "SELECT steer_delivery_id,execution_id,attempt,machine_id,machine_instance_id,rendered_markdown,created_at,coalesce((SELECT m.resources_json FROM agent_inbox_items i JOIN messages m ON m.message_id=i.source_id WHERE i.inbox_item_id=steer_deliveries.inbox_item_id AND i.source_kind='message'),'[]') FROM steer_deliveries WHERE execution_id=?1 AND attempt=?2 AND inbox_item_id=?3",
             params![execution_id, attempt, inbox_item_id],
             steer_delivery_row,
         )?;
@@ -728,7 +731,7 @@ impl Storage {
     ) -> Result<Vec<SteerDelivery>> {
         let connection = self.read_conn()?;
         let mut statement = connection.prepare(
-            "SELECT s.steer_delivery_id,s.execution_id,s.attempt,s.machine_id,s.machine_instance_id,s.rendered_markdown,s.created_at,(SELECT m.resources_json FROM agent_inbox_items i JOIN messages m ON m.message_id=i.source_id WHERE i.inbox_item_id=s.inbox_item_id) FROM steer_deliveries s JOIN executions e USING(execution_id) JOIN execution_attempts a ON a.execution_id=s.execution_id AND a.attempt=s.attempt WHERE s.machine_id=?1 AND s.machine_instance_id=?2 AND s.state='pending' AND e.attempt=s.attempt AND e.state IN('assigning','running','recovering') AND a.state IN('offered','accepted','running') ORDER BY s.steer_delivery_id",
+            "SELECT s.steer_delivery_id,s.execution_id,s.attempt,s.machine_id,s.machine_instance_id,s.rendered_markdown,s.created_at,coalesce((SELECT m.resources_json FROM agent_inbox_items i JOIN messages m ON m.message_id=i.source_id WHERE i.inbox_item_id=s.inbox_item_id AND i.source_kind='message'),'[]') FROM steer_deliveries s JOIN executions e USING(execution_id) JOIN execution_attempts a ON a.execution_id=s.execution_id AND a.attempt=s.attempt WHERE s.machine_id=?1 AND s.machine_instance_id=?2 AND s.state='pending' AND e.attempt=s.attempt AND e.state IN('assigning','running','recovering') AND a.state IN('offered','accepted','running') ORDER BY s.steer_delivery_id",
         )?;
         Ok(statement
             .query_map(params![machine_id, machine_instance_id], steer_delivery_row)?
@@ -752,21 +755,28 @@ impl Storage {
             params![delivery_id,execution_id,attempt,machine_id,machine_instance_id,state, accepted, now],
         )? == 1;
         if changed && accepted {
-            let (snapshot_id, chat_id, message_id): (i64, i64, i64) = transaction.query_row(
-                "SELECT e.snapshot_id,i.chat_id,i.source_id FROM steer_deliveries s JOIN executions e USING(execution_id) JOIN agent_inbox_items i USING(inbox_item_id) WHERE s.steer_delivery_id=?1", [delivery_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-            transaction.execute(
-                "INSERT OR IGNORE INTO unread_snapshot_chats(snapshot_id,chat_id,read_from_message_id,read_to_message_id,unread_count,trigger_summary) SELECT snapshot_id,?2,(SELECT read_to_message_id FROM agent_chat_cursors WHERE workspace_id=s.workspace_id AND agent_id=s.agent_id AND chat_id=?2),?3,0,'human_steer' FROM unread_snapshots s WHERE snapshot_id=?1",
-                params![snapshot_id,chat_id,message_id])?;
-            // Extend lookup scope, but acknowledge only the input actually sent.
-            transaction.execute(
-                "UPDATE unread_snapshot_chats SET read_to_message_id=max(read_to_message_id,?3),unread_count=(SELECT count(*) FROM messages WHERE chat_id=?2 AND message_id>coalesce(read_from_message_id,0) AND message_id<=max(read_to_message_id,?3) AND send_status IN ('received','sent')) WHERE snapshot_id=?1 AND chat_id=?2",
-                params![snapshot_id, chat_id, message_id],
-            )?;
-            transaction.execute(
-                "INSERT OR IGNORE INTO unread_snapshot_messages(snapshot_id,chat_id,message_id,position) VALUES(?1,?2,?3,?3)",
-                params![snapshot_id, chat_id, message_id],
-            )?;
-            record_delivered_messages(&transaction, execution_id, chat_id, &[message_id], now)?;
+            let (snapshot_id, chat_id, source_id, source_kind): (i64, i64, i64, String) =
+                transaction.query_row(
+                    "SELECT e.snapshot_id,i.chat_id,i.source_id,i.source_kind FROM steer_deliveries s JOIN executions e USING(execution_id) JOIN agent_inbox_items i USING(inbox_item_id) WHERE s.steer_delivery_id=?1",
+                    [delivery_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )?;
+            if source_kind == "message" {
+                transaction.execute(
+                    "INSERT OR IGNORE INTO unread_snapshot_chats(snapshot_id,chat_id,read_from_message_id,read_to_message_id,unread_count,trigger_summary) SELECT snapshot_id,?2,(SELECT read_to_message_id FROM agent_chat_cursors WHERE workspace_id=s.workspace_id AND agent_id=s.agent_id AND chat_id=?2),?3,0,'human_steer' FROM unread_snapshots s WHERE snapshot_id=?1",
+                    params![snapshot_id, chat_id, source_id],
+                )?;
+                // Extend lookup scope, but acknowledge only the input actually sent.
+                transaction.execute(
+                    "UPDATE unread_snapshot_chats SET read_to_message_id=max(read_to_message_id,?3),unread_count=(SELECT count(*) FROM messages WHERE chat_id=?2 AND message_id>coalesce(read_from_message_id,0) AND message_id<=max(read_to_message_id,?3) AND send_status IN ('received','sent')) WHERE snapshot_id=?1 AND chat_id=?2",
+                    params![snapshot_id, chat_id, source_id],
+                )?;
+                transaction.execute(
+                    "INSERT OR IGNORE INTO unread_snapshot_messages(snapshot_id,chat_id,message_id,position) VALUES(?1,?2,?3,?3)",
+                    params![snapshot_id, chat_id, source_id],
+                )?;
+                record_delivered_messages(&transaction, execution_id, chat_id, &[source_id], now)?;
+            }
             transaction.execute(
                 "UPDATE agent_inbox_items SET state='delivered',claimed_execution_id=?2,updated_at=?3 WHERE inbox_item_id=(SELECT inbox_item_id FROM steer_deliveries WHERE steer_delivery_id=?1) AND state='pending'",
                 params![delivery_id, execution_id, now],
@@ -1007,7 +1017,7 @@ fn trigger_message_id(
             [-source_id],
             |r| r.get(0),
         )?,
-        "timer" | "move" => t.query_row(
+        "timer" | "move" | "monitor" => t.query_row(
             "SELECT last_message_id FROM chats WHERE chat_id=?1",
             [chat_id],
             |r| r.get(0),
