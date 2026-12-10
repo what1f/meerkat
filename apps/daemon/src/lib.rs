@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod network;
 mod remote_access;
 
 pub use meerkat_daemon_runtime::InstanceGuard;

@@ -673,6 +673,7 @@ impl MachineBroker {
                             .heartbeat_interval
                             .as_millis() as u64,
                         max_message_bytes: meerkat_protocol::DEFAULT_MAX_MESSAGE_BYTES as u64,
+                        routes: Vec::new(),
                     },
                 )),
             }))

@@ -359,6 +359,8 @@ pub struct RuntimeHello {
     pub runtime_instance_id: String,
     pub heartbeat_interval_ms: u64,
     pub max_message_bytes: u64,
+    #[serde(default)]
+    pub routes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Eq)]
@@ -461,6 +463,8 @@ pub struct PairMachineRequest {
 pub struct PairMachineResponse {
     pub machine_id: String,
     pub device_credential: String,
+    #[serde(default)]
+    pub routes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Eq)]

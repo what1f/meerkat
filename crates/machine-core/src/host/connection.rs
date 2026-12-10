@@ -39,11 +39,15 @@ pub(super) async fn run_loop(
             _ = stop_rx.changed() => continue,
             result = run_connection(inner.clone()) => {
                 *inner.connection.write().await = None;
+                *inner
+                    .active_link_url
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
                 inner.connected.send_replace(false);
                 super::proxy::disconnected(&inner).await;
                 if let Err(error) = &result {
                     log::error!("machine={} link failed: {error}", inner.config.machine_id);
-                    if matches!(error, MachineError::InvalidAssignment(_) | MachineError::ProtocolVersionUnsupported | MachineError::Link(LinkError::Closed(CloseReason::MachineRevoked | CloseReason::MachineUnknown))) {
+                    if is_terminal_link_error(error) {
                         MachineHandle::cancel_inner(&inner, "machine_link_rejected").await;
                         return result.map(|_| ());
                     }
@@ -70,36 +74,100 @@ pub(super) async fn run_loop(
     }
 }
 
-async fn run_connection(inner: Arc<Inner>) -> Result<Duration, MachineError> {
-    let (url, secret) = match &inner.link_endpoint {
-        Some(endpoint) => endpoint.clone(),
-        None => {
-            let (url, _) = meerkat_protocol::link::discover(&inner.runtime_run)?;
-            (url, inner.device_credential.clone())
+const NEARBY_FAILOVER_TIMEOUT: Duration = Duration::from_millis(2_500);
+
+fn is_terminal_link_error(error: &MachineError) -> bool {
+    matches!(
+        error,
+        MachineError::InvalidAssignment(_)
+            | MachineError::ProtocolVersionUnsupported
+            | MachineError::Link(LinkError::Closed(
+                CloseReason::MachineRevoked | CloseReason::MachineUnknown
+            ))
+    )
+}
+
+fn is_nearby_route(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let bare = host.trim_matches(['[', ']']);
+    if bare.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    match bare.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            let octets = ip.octets();
+            let is_cgnat = octets[0] == 100 && (64..=127).contains(&octets[1]);
+            (ip.is_loopback() || ip.is_private()) && !is_cgnat
+        }
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback(),
+        Err(_) => false,
+    }
+}
+
+fn attempt_timeout(url: &str, total_routes: usize, handshake_timeout: Duration) -> Duration {
+    if total_routes > 1 && is_nearby_route(url) {
+        handshake_timeout.min(NEARBY_FAILOVER_TIMEOUT)
+    } else {
+        handshake_timeout
+    }
+}
+
+fn merge_learned_routes(advertised: &[String], connected_url: &str) -> Vec<String> {
+    let mut routes = Vec::new();
+    let mut push_valid = |candidate: &str| {
+        let normalized = candidate.trim().trim_end_matches('/');
+        if normalized.starts_with("wss://")
+            && meerkat_protocol::tls::validate_url(normalized, None).is_ok()
+            && !routes.iter().any(|existing| existing == normalized)
+        {
+            routes.push(normalized.to_owned());
         }
     };
+    for route in advertised {
+        push_valid(route);
+    }
+    push_valid(connected_url);
+    routes
+}
+
+async fn connect_and_handshake(
+    inner: &Arc<Inner>,
+    url: &str,
+    secret: &str,
+    timeout: Duration,
+) -> Result<
+    (
+        meerkat_protocol::link::ClientLink,
+        meerkat_protocol::RuntimeHello,
+    ),
+    MachineError,
+> {
     let mut link = tokio::time::timeout(
-        inner.config.reconnect.handshake_timeout,
+        timeout,
         meerkat_protocol::link::connect_pinned(
-            &url,
-            &secret,
+            url,
+            secret,
             meerkat_protocol::DEFAULT_MAX_MESSAGE_BYTES,
             inner.cert_sha256.as_deref(),
         ),
     )
     .await
     .map_err(|_| LinkError::Closed(CloseReason::Timeout))??;
-    let (tx, rx) = mpsc::channel::<MachineFrame>(64);
     tokio::time::timeout(
-        inner.config.reconnect.handshake_timeout,
+        timeout,
         link.send(MachineFrame {
             protocol_version: meerkat_protocol::PROTOCOL_VERSION,
-            frame: Some(machine_frame::Frame::Hello(make_hello(&inner).await)),
+            frame: Some(machine_frame::Frame::Hello(make_hello(inner).await)),
         }),
     )
     .await
     .map_err(|_| LinkError::Closed(CloseReason::Timeout))??;
-    let first = tokio::time::timeout(inner.config.reconnect.handshake_timeout, link.receive())
+    let first = tokio::time::timeout(timeout, link.receive())
         .await
         .map_err(|_| LinkError::Closed(CloseReason::Timeout))??
         .ok_or(LinkError::Closed(CloseReason::Shutdown))?;
@@ -108,11 +176,11 @@ async fn run_connection(inner: Arc<Inner>) -> Result<Duration, MachineError> {
     }
     let first: RuntimeFrame = first;
     meerkat_protocol::validate_runtime_frame(&first)?;
-    let heartbeat_interval = match first.frame {
+    let hello = match first.frame {
         Some(runtime_frame::Frame::Hello(hello))
             if hello.protocol_version == meerkat_protocol::PROTOCOL_VERSION =>
         {
-            Duration::from_millis(hello.heartbeat_interval_ms.max(1))
+            hello
         }
         _ => {
             return Err(MachineError::InvalidAssignment(
@@ -120,6 +188,87 @@ async fn run_connection(inner: Arc<Inner>) -> Result<Duration, MachineError> {
             ));
         }
     };
+    Ok((link, hello))
+}
+
+async fn establish_link(
+    inner: &Arc<Inner>,
+) -> Result<
+    (
+        meerkat_protocol::link::ClientLink,
+        meerkat_protocol::RuntimeHello,
+    ),
+    MachineError,
+> {
+    match &inner.link_routes {
+        None => {
+            let (url, _) = meerkat_protocol::link::discover(&inner.runtime_run)?;
+            let connected = connect_and_handshake(
+                inner,
+                &url,
+                &inner.device_credential,
+                inner.config.reconnect.handshake_timeout,
+            )
+            .await?;
+            *inner
+                .active_link_url
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(url);
+            Ok(connected)
+        }
+        Some((routes_lock, secret)) => {
+            let routes = routes_lock
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let mut last_error = None;
+            for url in &routes {
+                let timeout =
+                    attempt_timeout(url, routes.len(), inner.config.reconnect.handshake_timeout);
+                match connect_and_handshake(inner, url, secret, timeout).await {
+                    Ok((link, hello)) => {
+                        *inner
+                            .active_link_url
+                            .write()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(url.clone());
+                        if !hello.routes.is_empty() && url.starts_with("wss://") {
+                            let merged = merge_learned_routes(&hello.routes, url);
+                            if !merged.is_empty() && merged != routes {
+                                *routes_lock
+                                    .write()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                                    merged.clone();
+                                if let Some(hook) = &inner.on_routes_updated {
+                                    hook(merged);
+                                }
+                            }
+                        }
+                        return Ok((link, hello));
+                    }
+                    Err(error) => {
+                        if is_terminal_link_error(&error) {
+                            return Err(error);
+                        }
+                        if routes.len() > 1 {
+                            log::warn!(
+                                "machine={} route={} unreachable: {error}",
+                                inner.config.machine_id,
+                                url
+                            );
+                        }
+                        last_error = Some(error);
+                    }
+                }
+            }
+            Err(last_error.unwrap_or_else(|| LinkError::Closed(CloseReason::Shutdown).into()))
+        }
+    }
+}
+
+async fn run_connection(inner: Arc<Inner>) -> Result<Duration, MachineError> {
+    let (link, hello) = establish_link(&inner).await?;
+    let heartbeat_interval = Duration::from_millis(hello.heartbeat_interval_ms.max(1));
+    let (tx, rx) = mpsc::channel::<MachineFrame>(64);
     let started = tokio::time::Instant::now();
     let (inbound_tx, mut inbound) = mpsc::channel(64);
     let _link_task = LinkTask(tokio::spawn(pump_link(
@@ -269,9 +418,12 @@ pub(super) async fn make_hello(inner: &Inner) -> MachineHello {
                     .get(*id)
                     .and_then(|config| inner.cli_versions.models(config)),
                 model_catalog_error: String::new(),
-                account: factory
-                    .and_then(|factory| factory.account())
+                accounts: factory
+                    .map(|factory| factory.accounts())
+                    .unwrap_or_default()
+                    .into_iter()
                     .map(|account| meerkat_protocol::HarnessAccount {
+                        id: account.id,
                         method: match account.method {
                             meerkat_harness::HarnessAccountMethod::Chatgpt => {
                                 meerkat_protocol::HarnessAccountMethod::Chatgpt
@@ -280,8 +432,32 @@ pub(super) async fn make_hello(inner: &Inner) -> MachineHello {
                                 meerkat_protocol::HarnessAccountMethod::ApiKey
                             }
                         },
+                        name: account.name,
                         label: account.label,
-                    }),
+                        preset: account.preset,
+                        protocol: account.protocol.map(|protocol| match protocol {
+                            meerkat_harness::HarnessApiProtocol::OpenaiCompletions => {
+                                meerkat_protocol::HarnessApiProtocol::OpenaiCompletions
+                            }
+                            meerkat_harness::HarnessApiProtocol::OpenaiResponses => {
+                                meerkat_protocol::HarnessApiProtocol::OpenaiResponses
+                            }
+                            meerkat_harness::HarnessApiProtocol::AnthropicMessages => {
+                                meerkat_protocol::HarnessApiProtocol::AnthropicMessages
+                            }
+                        }),
+                        base_url: account.base_url,
+                        manual_models: account.manual_models,
+                        status: match account.status {
+                            meerkat_harness::HarnessAccountStatus::Ok => {
+                                meerkat_protocol::HarnessAccountStatus::Ok
+                            }
+                            meerkat_harness::HarnessAccountStatus::Error => {
+                                meerkat_protocol::HarnessAccountStatus::Error
+                            }
+                        },
+                    })
+                    .collect(),
                 harness_id: (*id).to_owned(),
                 display_name: factory
                     .map(|factory| factory.info().display_name.clone())

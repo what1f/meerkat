@@ -886,6 +886,23 @@ pub(crate) mod base64_bytes {
     }
 }
 
+/// Network class for a host entry point advertised to remote Machines.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteEndpointKind {
+    Tailscale,
+    Lan,
+}
+
+/// One detected host entry point (`host:port`) on the remote listener.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteEndpoint {
+    pub kind: RemoteEndpointKind,
+    pub address: String,
+}
+
 /// Remote Machine entry point. Management always remains on loopback.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -895,6 +912,9 @@ pub struct RemoteAccess {
     /// Installs the matching Machine on another computer. Only published
     /// releases have one.
     pub install_script_url: Option<String>,
+    /// Detected Tailscale and LAN entry points on the active listener port.
+    #[serde(default)]
+    pub endpoints: Vec<RemoteEndpoint>,
 }
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -906,6 +926,10 @@ pub trait RemoteAccessControl: Send + Sync {
     async fn get(&self) -> Result<RemoteAccess, crate::Status>;
     async fn enable(&self) -> Result<RemoteAccess, crate::Status>;
     async fn set(&self, address: Option<String>) -> Result<RemoteAccess, crate::Status>;
+    /// Current `wss://` routes reachable for remote Machines (LAN, Tailscale, custom).
+    async fn advertised_routes(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]

@@ -341,3 +341,70 @@ async fn pinned_pair_command_reconnects_and_remote_address_changes_live() -> Res
     server.stop().await?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_machine_learns_routes_and_fails_over_from_dead_primary() -> Result<(), Error> {
+    let runtime_home = tempfile::tempdir()?;
+    let remote_home = tempfile::tempdir()?;
+    std::fs::write(
+        runtime_home.path().join("runtime.json"),
+        r#"{"machine_link_listen":"127.0.0.1:0","remote_access_port":0}"#,
+    )?;
+    let paths = RuntimePaths::for_home(runtime_home.path())?;
+    let server = Server::start(&paths).await?;
+    let client = RuntimeManagementClient::connect_local(&paths.run).await?;
+    let live_address = free_address()?;
+    let dead_address = free_address()?;
+    let access = client.set_remote_access(Some(live_address.clone())).await?;
+    let pin = access.cert_sha256.expect("remote cert pin");
+    let live_url = format!("wss://{live_address}");
+    let dead_url = format!("wss://{dead_address}");
+    let code = client.create_pairing_code().await?;
+    let credentials = meerkat_machine::pair_with_pin(
+        &meerkat_machine::MachineDaemonPaths::for_home(remote_home.path())?,
+        &live_url,
+        &code.code,
+        Some(&pin),
+    )
+    .await?;
+    assert!(
+        credentials.routes.iter().any(|route| route == &live_url),
+        "expected paired route in {:?}",
+        credentials.routes
+    );
+
+    // Put a dead primary route ahead of the live route, mimicking leaving a LAN.
+    let credentials_path = remote_home.path().join("machine-credentials.json");
+    let mut failover = credentials.clone();
+    failover.runtime_url = dead_url.clone();
+    failover.routes = vec![dead_url.clone(), live_url.clone()];
+    std::fs::write(&credentials_path, serde_json::to_vec(&failover)?)?;
+
+    let mut remote = command(remote_home.path(), None, None, None).spawn()?;
+    online(&client, &credentials.machine_id).await?;
+
+    // Connecting via failover learns fresh RuntimeHello routes and drops the dead one.
+    let learned = timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(updated) = meerkat_machine::read_credentials(remote_home.path()).unwrap()
+                && !updated.routes.iter().any(|route| route == &dead_url)
+                && updated.routes.iter().any(|route| route == &live_url)
+            {
+                break updated;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    assert!(
+        learned
+            .routes
+            .iter()
+            .all(|route| route.starts_with("wss://"))
+    );
+
+    remote.kill().await?;
+    let _ = remote.wait().await?;
+    server.stop().await?;
+    Ok(())
+}

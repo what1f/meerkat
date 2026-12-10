@@ -283,7 +283,7 @@ pub async fn run_with_harnesses(
         }
     };
     let mut machine = Machine::new(MachineConfig {
-        machine_id: credentials.machine_id,
+        machine_id: credentials.machine_id.clone(),
         instance_id: config.instance_id.clone(),
         workspace_root: config.paths.workspaces.display().to_string(),
         reconnect: read_reconnect(&config.paths.home)?,
@@ -291,14 +291,32 @@ pub async fn run_with_harnesses(
     .with_certificate_pin(credentials.cert_sha256.clone())
     .with_device_credential(credentials.device_credential.clone())
     .with_execution_liveness(config.execution_liveness);
-    if !credentials.local_discovery || config.runtime_url.is_some() {
-        machine = machine.with_link_endpoint(
-            config
-                .runtime_url
-                .clone()
-                .unwrap_or(credentials.runtime_url),
-            credentials.device_credential,
-        );
+    if let Some(override_url) = config.runtime_url.clone() {
+        machine = machine.with_link_endpoint(override_url, credentials.device_credential.clone());
+    } else if !credentials.local_discovery {
+        let mut urls = Vec::new();
+        for route in &credentials.routes {
+            if !urls.iter().any(|existing| existing == route) {
+                urls.push(route.clone());
+            }
+        }
+        if !urls
+            .iter()
+            .any(|existing| existing == &credentials.runtime_url)
+        {
+            urls.push(credentials.runtime_url.clone());
+        }
+        let persist_home = config.paths.home.clone();
+        let persist_credentials = credentials.clone();
+        machine = machine
+            .with_link_endpoints(urls, credentials.device_credential.clone())
+            .with_route_update_hook(std::sync::Arc::new(move |routes| {
+                let mut updated = persist_credentials.clone();
+                updated.routes = routes;
+                if let Err(error) = write_credentials(&persist_home, &updated) {
+                    log::warn!("failed to persist learned routes: {error}");
+                }
+            }));
     }
     for registration in registrations {
         machine
@@ -547,6 +565,8 @@ pub struct DeviceCredentials {
     pub machine_id: String,
     pub device_credential: String,
     pub runtime_url: String,
+    #[serde(default)]
+    pub routes: Vec<String>,
     pub local_discovery: bool,
     pub cert_sha256: Option<String>,
 }
@@ -592,7 +612,6 @@ async fn pair_inner(
     local_discovery: bool,
     pin: Option<&str>,
 ) -> Result<DeviceCredentials, AppError> {
-    use std::io::Write;
     let runtime_url = runtime_url
         .trim_end_matches('/')
         .replacen("http://", "ws://", 1)
@@ -638,38 +657,59 @@ async fn pair_inner(
         .json()
         .await
         .map_err(|e| io::Error::other(e.to_string()))?;
+    let normalized_runtime_url = runtime_url
+        .trim_end_matches('/')
+        .replacen("http://", "ws://", 1)
+        .replacen("https://", "wss://", 1);
+    let mut routes = Vec::new();
+    if !local_discovery {
+        routes.push(normalized_runtime_url.clone());
+        for candidate in paired.routes {
+            let route = candidate.trim().trim_end_matches('/');
+            if route.starts_with("wss://")
+                && meerkat_protocol::tls::validate_url(route, None).is_ok()
+                && !routes.iter().any(|existing| existing == route)
+            {
+                routes.push(route.to_owned());
+            }
+        }
+    }
     let credentials = DeviceCredentials {
         machine_id: paired.machine_id,
         device_credential: paired.device_credential,
-        runtime_url: runtime_url
-            .trim_end_matches('/')
-            .replacen("http://", "ws://", 1)
-            .replacen("https://", "wss://", 1),
+        runtime_url: normalized_runtime_url,
+        routes,
         local_discovery,
         cert_sha256: pin.map(str::to_ascii_lowercase),
     };
-    let temporary = paths
-        .home
-        .join(format!(".machine-credentials-{}", unique_run_id()));
+    write_credentials(&paths.home, &credentials)?;
+    Ok(credentials)
+}
+
+fn write_credentials(
+    home: &std::path::Path,
+    credentials: &DeviceCredentials,
+) -> Result<(), AppError> {
+    use std::io::Write;
+    let temporary = home.join(format!(".machine-credentials-{}", unique_run_id()));
     let result = (|| -> Result<(), AppError> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut file = options.open(&temporary)?;
-        file.write_all(&serde_json::to_vec(&credentials)?)?;
+        file.write_all(&serde_json::to_vec(credentials)?)?;
         file.sync_all()?;
         drop(file);
-        std::fs::rename(&temporary, paths.home.join("machine-credentials.json"))?;
+        std::fs::rename(&temporary, home.join("machine-credentials.json"))?;
         #[cfg(unix)]
-        std::fs::File::open(&paths.home)?.sync_all()?;
+        std::fs::File::open(home)?.sync_all()?;
         Ok(())
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(temporary);
     }
-    result?;
-    Ok(credentials)
+    result
 }
 
 /// Use the same user-visible machine name in local and remote registration.

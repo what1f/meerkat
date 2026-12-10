@@ -1,3 +1,4 @@
+use crate::network::{self, DiscoveredNetwork};
 use meerkat_protocol::{
     Status,
     management::{RemoteAccess, RemoteAccessControl},
@@ -10,9 +11,12 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock, Weak},
+    time::{Duration, Instant},
 };
 use tokio::sync::{Mutex, oneshot};
+
+const NETWORK_CACHE_TTL: Duration = Duration::from_secs(10);
 
 #[derive(Serialize, Deserialize)]
 struct Identity {
@@ -25,14 +29,45 @@ struct Listener {
 }
 struct State {
     access: RemoteAccess,
+    bound_port: Option<u16>,
     listener: Option<Listener>,
 }
+struct CachedNetwork {
+    captured_at: Instant,
+    discovered: DiscoveredNetwork,
+}
+
+/// Weak handle handed to the remote TLS listener so it can advertise fresh
+/// routes without creating a reference cycle with `RemoteMachines`.
+struct RouteAdvertiser(Weak<RemoteMachines>);
+
+#[async_trait::async_trait]
+impl RemoteAccessControl for RouteAdvertiser {
+    async fn get(&self) -> Result<RemoteAccess, Status> {
+        Err(Status::permission_denied("request forbidden"))
+    }
+    async fn enable(&self) -> Result<RemoteAccess, Status> {
+        Err(Status::permission_denied("request forbidden"))
+    }
+    async fn set(&self, _: Option<String>) -> Result<RemoteAccess, Status> {
+        Err(Status::permission_denied("request forbidden"))
+    }
+    async fn advertised_routes(&self) -> Vec<String> {
+        match self.0.upgrade() {
+            Some(remote) => remote.advertised_routes().await,
+            None => Vec::new(),
+        }
+    }
+}
+
 pub(super) struct RemoteMachines {
     home: PathBuf,
     peer: RuntimePeerAdapter,
     secret: String,
     settings: meerkat_protocol::link::LinkSettings,
     default_port: u16,
+    self_ref: OnceLock<Weak<Self>>,
+    network_cache: Mutex<Option<CachedNetwork>>,
     state: Mutex<State>,
 }
 impl RemoteMachines {
@@ -54,14 +89,18 @@ impl RemoteMachines {
             secret,
             settings,
             default_port,
+            self_ref: OnceLock::new(),
+            network_cache: Mutex::new(None),
             state: Mutex::new(State {
                 access: RemoteAccess {
                     install_script_url: install_script_url(),
                     ..RemoteAccess::default()
                 },
+                bound_port: None,
                 listener: None,
             }),
         });
+        let _ = this.self_ref.set(Arc::downgrade(&this));
         if address.is_some() {
             this.set(address).await?;
         }
@@ -73,6 +112,7 @@ impl RemoteMachines {
             let _ = listener.stop.send(());
             let _ = listener.task.await;
         }
+        state.bound_port = None;
     }
     fn identity(&self) -> Result<Identity, Status> {
         let path = self.home.join("machine-link-identity.json");
@@ -93,25 +133,73 @@ impl RemoteMachines {
             Err(error) => Err(internal(error)),
         }
     }
+    async fn discover_network(&self, force_refresh: bool) -> DiscoveredNetwork {
+        if !force_refresh {
+            let cache = self.network_cache.lock().await;
+            if let Some(entry) = cache.as_ref()
+                && entry.captured_at.elapsed() < NETWORK_CACHE_TTL
+            {
+                return entry.discovered.clone();
+            }
+        }
+        let discovered = network::discover().await;
+        let mut cache = self.network_cache.lock().await;
+        *cache = Some(CachedNetwork {
+            captured_at: Instant::now(),
+            discovered: discovered.clone(),
+        });
+        discovered
+    }
+    fn route_advertiser(&self) -> Option<Arc<dyn RemoteAccessControl>> {
+        self.self_ref
+            .get()
+            .cloned()
+            .map(|weak| Arc::new(RouteAdvertiser(weak)) as Arc<dyn RemoteAccessControl>)
+    }
 }
 #[async_trait::async_trait]
 impl RemoteAccessControl for RemoteMachines {
     async fn enable(&self) -> Result<RemoteAccess, Status> {
-        let access = self.get().await?;
-        if access.address.is_some() {
-            return Ok(access);
+        let discovered = self.discover_network(true).await;
+        {
+            let mut state = self.state.lock().await;
+            if state.access.address.is_some() {
+                if let Some(port) = state.bound_port {
+                    state.access.endpoints = discovered.endpoints(port);
+                }
+                return Ok(state.access.clone());
+            }
         }
-        let Some(address) = primary_lan_ipv4() else {
-            return Ok(access);
+        let Some(address) = discovered.preferred_address(self.default_port) else {
+            return Ok(self.state.lock().await.access.clone());
         };
-        self.configure(Some(format!("{address}:{}", self.default_port)), true)
-            .await
+        self.configure(Some(address), true, Some(discovered)).await
     }
     async fn get(&self) -> Result<RemoteAccess, Status> {
+        let bound_port = self.state.lock().await.bound_port;
+        if let Some(port) = bound_port {
+            let discovered = self.discover_network(false).await;
+            let mut state = self.state.lock().await;
+            if state.bound_port == Some(port) {
+                state.access.endpoints = discovered.endpoints(port);
+            }
+            return Ok(state.access.clone());
+        }
         Ok(self.state.lock().await.access.clone())
     }
     async fn set(&self, address: Option<String>) -> Result<RemoteAccess, Status> {
-        self.configure(address, false).await
+        self.configure(address, false, None).await
+    }
+    async fn advertised_routes(&self) -> Vec<String> {
+        let (bound_port, active_address) = {
+            let state = self.state.lock().await;
+            (state.bound_port, state.access.address.clone())
+        };
+        let Some(port) = bound_port else {
+            return Vec::new();
+        };
+        let discovered = self.discover_network(false).await;
+        discovered.advertised_routes(port, active_address.as_deref())
     }
 }
 impl RemoteMachines {
@@ -119,6 +207,7 @@ impl RemoteMachines {
         &self,
         address: Option<String>,
         automatic: bool,
+        discovered: Option<DiscoveredNetwork>,
     ) -> Result<RemoteAccess, Status> {
         let mut address = address
             .map(|s| s.trim().to_owned())
@@ -133,15 +222,28 @@ impl RemoteMachines {
                 }
             })
             .transpose()?;
+        let discovered = if port.is_some() {
+            match discovered {
+                Some(discovered) => Some(discovered),
+                None => Some(self.discover_network(false).await),
+            }
+        } else {
+            None
+        };
         let mut state = self.state.lock().await;
         if automatic && state.access.address.is_some() {
+            if let (Some(bound_port), Some(discovered)) = (state.bound_port, discovered.as_ref()) {
+                state.access.endpoints = discovered.endpoints(bound_port);
+            }
             return Ok(state.access.clone());
         }
         let mut next = RemoteAccess {
             address: address.clone(),
             cert_sha256: None,
             install_script_url: install_script_url(),
+            endpoints: Vec::new(),
         };
+        let mut bound_port = None;
         let prepared = if let Some(port) = port {
             let identity = self.identity()?;
             next.cert_sha256 = Some(meerkat_protocol::tls::fingerprint(&identity.certificate));
@@ -158,14 +260,11 @@ impl RemoteMachines {
             .map_err(internal)?;
             // The advertised host may change while the port stays the same.
             // Reuse the listening socket in that case; existing links stay valid.
-            if state
-                .access
-                .address
-                .as_deref()
-                .and_then(|a| validate_address(a).ok())
-                == Some(port)
-                && state.listener.is_some()
-            {
+            if state.bound_port == Some(port) && state.listener.is_some() {
+                next.endpoints = discovered
+                    .as_ref()
+                    .map(|net| net.endpoints(port))
+                    .unwrap_or_default();
                 private_write(
                     &self.home.join("remote-access.json"),
                     &serde_json::to_vec(&address).map_err(internal)?,
@@ -177,14 +276,17 @@ impl RemoteMachines {
             let socket = bind_all(port).map_err(|_| {
                 Status::unavailable("This address cannot be used. Choose another port.")
             })?;
+            let actual_port = socket.local_addr().map_err(internal)?.port();
+            bound_port = Some(actual_port);
             if port == 0 {
                 let host = address.as_deref().unwrap().rsplit_once(':').unwrap().0;
-                address = Some(format!(
-                    "{host}:{}",
-                    socket.local_addr().map_err(internal)?.port()
-                ));
+                address = Some(format!("{host}:{actual_port}"));
                 next.address = address.clone();
             }
+            next.endpoints = discovered
+                .as_ref()
+                .map(|net| net.endpoints(actual_port))
+                .unwrap_or_default();
             Some((socket, tokio_rustls::TlsAcceptor::from(Arc::new(config))))
         } else {
             None
@@ -203,12 +305,13 @@ impl RemoteMachines {
             let peer = self.peer.clone();
             let secret = self.secret.clone();
             let settings = self.settings.clone();
+            let advertiser = self.route_advertiser();
             let task = tokio::spawn(meerkat_protocol::resources::serve_configured(
                 socket,
                 secret,
                 peer,
                 settings,
-                None,
+                advertiser,
                 Some(tls),
                 None,
                 async {
@@ -217,6 +320,7 @@ impl RemoteMachines {
             ));
             state.listener = Some(Listener { stop, task });
         }
+        state.bound_port = bound_port;
         state.access = next.clone();
         Ok(next)
     }
@@ -301,94 +405,4 @@ fn bind_all(port: u16) -> io::Result<tokio::net::TcpListener> {
     socket.bind(&std::net::SocketAddr::new(std::net::Ipv6Addr::UNSPECIFIED.into(), port).into())?;
     socket.listen(128)?;
     tokio::net::TcpListener::from_std(socket.into())
-}
-
-/// Prefer the interface selected by the routing table. Enumerating interfaces
-/// also covers LANs without a default route. UDP connect sends no packets.
-fn primary_lan_ipv4() -> Option<std::net::Ipv4Addr> {
-    let preferred = std::net::UdpSocket::bind("0.0.0.0:0")
-        .ok()
-        .and_then(|socket| {
-            socket.connect("192.0.2.1:9").ok()?;
-            match socket.local_addr().ok()?.ip() {
-                std::net::IpAddr::V4(ip) => Some(ip),
-                _ => None,
-            }
-        });
-    let addresses = lan_ipv4_addresses()?;
-    preferred
-        .filter(|ip| ip.is_private() && addresses.contains(ip))
-        .or_else(|| addresses.iter().copied().find(|ip| ip.is_private()))
-        .or_else(|| preferred.filter(|ip| addresses.contains(ip)))
-        .or_else(|| addresses.first().copied())
-}
-
-fn usable_lan_ipv4(ip: std::net::Ipv4Addr) -> bool {
-    let octets = ip.octets();
-    !ip.is_loopback()
-        && !ip.is_unspecified()
-        && !ip.is_link_local()
-        && !(octets[0] == 198 && matches!(octets[1], 18 | 19))
-}
-
-#[cfg(unix)]
-fn lan_ipv4_addresses() -> Option<Vec<std::net::Ipv4Addr>> {
-    Some(
-        nix::ifaddrs::getifaddrs()
-            .ok()?
-            .filter(|interface| {
-                !["utun", "tun", "tap"]
-                    .iter()
-                    .any(|prefix| interface.interface_name.starts_with(prefix))
-                    && interface
-                        .flags
-                        .contains(nix::net::if_::InterfaceFlags::IFF_UP)
-                    && !interface.flags.intersects(
-                        nix::net::if_::InterfaceFlags::IFF_LOOPBACK
-                            | nix::net::if_::InterfaceFlags::IFF_POINTOPOINT,
-                    )
-            })
-            .filter_map(|interface| {
-                interface
-                    .address?
-                    .as_sockaddr_in()
-                    .map(|address| address.ip())
-            })
-            .filter(|ip| usable_lan_ipv4(*ip))
-            .collect(),
-    )
-}
-
-#[cfg(windows)]
-fn lan_ipv4_addresses() -> Option<Vec<std::net::Ipv4Addr>> {
-    Some(
-        if_addrs::get_if_addrs()
-            .ok()?
-            .into_iter()
-            .filter(|interface| {
-                let lower = interface.name.to_ascii_lowercase();
-                !interface.is_loopback()
-                    && ![
-                        "utun",
-                        "tun",
-                        "tap",
-                        "wintun",
-                        "tailscale",
-                        "wireguard",
-                        "zerotier",
-                    ]
-                    .iter()
-                    .any(|token| lower.contains(token))
-            })
-            .filter_map(|interface| match interface.ip() {
-                std::net::IpAddr::V4(ip) if usable_lan_ipv4(ip) => Some(ip),
-                _ => None,
-            })
-            .collect(),
-    )
-}
-
-#[cfg(not(any(unix, windows)))]
-fn lan_ipv4_addresses() -> Option<Vec<std::net::Ipv4Addr>> {
-    Some(Vec::new())
 }

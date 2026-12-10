@@ -154,6 +154,7 @@ where
                     } else { Box::new(socket) };
                     let (upgrades, mut upgraded) = tokio::sync::mpsc::channel(1);
                     let ws_peer = peer.clone();
+                    let ws_remote = remote.clone();
                     let service = service_fn(move |mut request: Request<Incoming>| {
                         let fallback = fallback.clone();
                         let remote = remote.clone();
@@ -198,7 +199,14 @@ where
                             } else if request.uri().path().starts_with("/resources/") {
                                 download(request, peer).await
                             } else if request.uri().path() == "/machines/pair" {
-                                pair(request, peer, &secret, config.max_message_bytes).await
+                                pair(
+                                    request,
+                                    peer,
+                                    &secret,
+                                    config.max_message_bytes,
+                                    if machine_only { remote } else { None },
+                                )
+                                .await
                             } else if request.uri().path() == "/" && (machine_only || request.headers().get("upgrade").is_some()) {
                                 let credential = request.headers().get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
                                 if let Err(reason) = peer.authorize_link(credential, &secret).await {
@@ -240,7 +248,15 @@ where
                         if let Some(events) = events {
                             crate::management_http::serve_events(TokioIo::new(socket), events, config.max_message_bytes).await;
                         } else {
-                            crate::link::serve_upgraded(TokioIo::new(socket), ws_peer, config, settings, override_heartbeat).await;
+                            let routes = if machine_only {
+                                match ws_remote {
+                                    Some(remote) => remote.advertised_routes().await,
+                                    None => Vec::new(),
+                                }
+                            } else {
+                                Vec::new()
+                            };
+                            crate::link::serve_upgraded(TokioIo::new(socket), ws_peer, config, settings, override_heartbeat, routes).await;
                         }
                     }
                 });
@@ -504,6 +520,7 @@ async fn pair<P: MachinePeer>(
     peer: P,
     secret: &str,
     limit: usize,
+    remote: Option<std::sync::Arc<dyn crate::management::RemoteAccessControl>>,
 ) -> Response<Body> {
     if request.method() != hyper::Method::POST {
         return empty(StatusCode::METHOD_NOT_ALLOWED);
@@ -520,12 +537,17 @@ async fn pair<P: MachinePeer>(
         Err(_) => return empty(StatusCode::BAD_REQUEST),
     };
     match peer.pair_machine(request, secret).await {
-        Ok(value) => Response::builder()
-            .header("content-type", "application/json")
-            .body(Full::new(Bytes::from(
-                serde_json::to_vec(&value).expect("pair response"),
-            )))
-            .expect("HTTP response"),
+        Ok(mut value) => {
+            if let Some(remote) = remote {
+                value.routes = remote.advertised_routes().await;
+            }
+            Response::builder()
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from(
+                    serde_json::to_vec(&value).expect("pair response"),
+                )))
+                .expect("HTTP response")
+        }
         Err(_) => empty(StatusCode::UNAUTHORIZED),
     }
 }

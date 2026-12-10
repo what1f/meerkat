@@ -242,6 +242,7 @@ impl meerkat_protocol::MachinePeer for Peer {
                 runtime_instance_id: "runtime-machine-e2e".into(),
                 heartbeat_interval_ms: 500,
                 max_message_bytes: meerkat_protocol::DEFAULT_MAX_MESSAGE_BYTES as u64,
+                routes: Vec::new(),
             })),
         };
         sender

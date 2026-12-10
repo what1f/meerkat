@@ -250,6 +250,7 @@ pub(crate) async fn serve_upgraded<S, P>(
     config: crate::TransportConfig,
     settings: LinkSettings,
     override_heartbeat: bool,
+    advertised_routes: Vec<String>,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
     P: crate::MachinePeer,
@@ -267,6 +268,7 @@ pub(crate) async fn serve_upgraded<S, P>(
         config,
         settings.clone(),
         override_heartbeat,
+        advertised_routes,
     )
     .await
     {
@@ -293,6 +295,7 @@ async fn accept_link<
     config: crate::TransportConfig,
     settings: LinkSettings,
     override_heartbeat: bool,
+    advertised_routes: Vec<String>,
 ) -> Result<(), LinkError> {
     let first = tokio::time::timeout(settings.handshake_timeout, link.receive())
         .await
@@ -366,6 +369,9 @@ async fn accept_link<
                     _ => {},
                 }
                 if let Some(crate::runtime_frame::Frame::Hello(hello)) = frame.frame.as_mut() {
+                    if hello.routes.is_empty() && !advertised_routes.is_empty() {
+                        hello.routes = advertised_routes.clone();
+                    }
                     if override_heartbeat {
                         hello.heartbeat_interval_ms = interval.as_millis() as u64;
                     } else {
@@ -374,6 +380,7 @@ async fn accept_link<
                     }
                     deadline.as_mut().reset(tokio::time::Instant::now() + interval * 3);
                 }
+                crate::validate_runtime_frame(&frame).map_err(|_| LinkError::Closed(CloseReason::InvalidFrame))?;
                 first = false;
                 tokio::time::timeout(interval * 3, link.send(frame)).await.map_err(|_| LinkError::Closed(CloseReason::Timeout))??;
             }

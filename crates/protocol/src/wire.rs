@@ -31,11 +31,11 @@ pub use crate::management::{
     ListWorkspacesResponse, MachineCatalog, MachineCatalogItem, ManagementEvent,
     ManagementSubscription, ModelCatalogRequest, PairingCode, ProviderCatalog, ProviderCatalogItem,
     ProviderInterface, ProviderOnboardingState, ReactionCatalog, ReactionCatalogItem, RemoteAccess,
-    RenameMachineRequest, RevokeMachineRequest, SetRemoteAccessRequest, SetWorkspaceStateRequest,
-    SyncHumanProfileRequest, TestHarnessRequest, TestHarnessResponse, Timer, TimerRepeat,
-    TimerRequest, UpdateAgentRequest, UpdateHumanPositionRequest, UpdateWorkspaceRequest,
-    UploadWorkspaceImageRequest, UploadWorkspaceImageResponse, Workspace, WorkspaceImageRequest,
-    WorkspaceImageResponse,
+    RemoteEndpoint, RemoteEndpointKind, RenameMachineRequest, RevokeMachineRequest,
+    SetRemoteAccessRequest, SetWorkspaceStateRequest, SyncHumanProfileRequest, TestHarnessRequest,
+    TestHarnessResponse, Timer, TimerRepeat, TimerRequest, UpdateAgentRequest,
+    UpdateHumanPositionRequest, UpdateWorkspaceRequest, UploadWorkspaceImageRequest,
+    UploadWorkspaceImageResponse, Workspace, WorkspaceImageRequest, WorkspaceImageResponse,
 };
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Eq)]

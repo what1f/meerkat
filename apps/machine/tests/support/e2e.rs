@@ -118,6 +118,7 @@ impl meerkat_protocol::MachinePeer for Peer {
                     runtime_instance_id: "runtime-daemon-e2e".into(),
                     heartbeat_interval_ms: 500,
                     max_message_bytes: meerkat_protocol::DEFAULT_MAX_MESSAGE_BYTES as u64,
+                    routes: Vec::new(),
                 })),
             }))
             .await
@@ -532,7 +533,7 @@ pub async fn run() -> Result<PathBuf, AppError> {
         let (url, credential) = meerkat_protocol::link::discover(&paths.runtime_run)?;
         fs::write(paths.home.join("machine-credentials.json"), serde_json::to_vec(&meerkat_machine::DeviceCredentials {
         cert_sha256: None,
-            machine_id:"fixture-machine".into(),device_credential:credential,runtime_url:url,local_discovery:true,
+            machine_id:"fixture-machine".into(),device_credential:credential,runtime_url:url,routes:Vec::new(),local_discovery:true,
         })?)?;
         let mut child = Command::new(&executable)
             .arg("--home")

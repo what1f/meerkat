@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import type * as DTO from '../../lib/api/generated';
 import {
   Button,
   Command,
@@ -10,72 +9,13 @@ import {
   Skeleton,
   StatusDot,
   TextInput,
-  useToast,
 } from '../../design';
-import {
-  useEnableRemoteAccess,
-  usePairingCode,
-  useSetRemoteAccess,
-} from '../../lib/queries/machines';
 import { useT } from '../../lib/i18n';
+import { type Pairing } from './usePairing';
 import './messages';
 import css from './AddMachineDialog.module.css';
 
-type Session = {
-  id: number;
-  open: boolean;
-  // Machines that were already here when the dialog opened; anything else is the new one.
-  known: ReadonlySet<string> | null;
-  access: DTO.RemoteAccess | null;
-  invalid: boolean;
-};
-export type Pairing = ReturnType<typeof usePairing>;
-
-export function usePairing() {
-  const t = useT();
-  const toast = useToast();
-  const enable = useEnableRemoteAccess();
-  const setRemote = useSetRemoteAccess();
-  const [session, setSession] = useState<Session>({
-    id: 0,
-    open: false,
-    known: null,
-    access: null,
-    invalid: false,
-  });
-  const code = usePairingCode(session.open && !!session.access?.address, session.id);
-  const update = (id: number, next: Partial<Session>) =>
-    setSession((s) => (s.id === id && s.open ? { ...s, ...next } : s));
-  return {
-    ...session,
-    code: code.data ?? null,
-    codeFailed: code.isError,
-    pending: enable.isPending || setRemote.isPending,
-    start: async (known: string[]) => {
-      const id = session.id + 1;
-      setSession({
-        id,
-        open: true,
-        known: new Set(known),
-        access: null,
-        invalid: false,
-      });
-      try {
-        update(id, { access: await enable.mutateAsync() });
-      } catch {
-        toast({ message: t('office.pairFailed') });
-      }
-    },
-    apply: async (address: string) => {
-      try {
-        update(session.id, { access: await setRemote.mutateAsync({ address }), invalid: false });
-      } catch {
-        update(session.id, { invalid: true });
-      }
-    },
-    close: () => setSession((s) => ({ ...s, open: false })),
-  };
-}
+export { usePairing, type Pairing } from './usePairing';
 
 type PairPlatform = 'unix' | 'windows';
 
@@ -92,10 +32,26 @@ export function AddMachineDialog({ pairing, connected }: { pairing: Pairing; con
   const [draft, setDraft] = useState<string | null>(null);
   const [platform, setPlatform] = useState<PairPlatform>(defaultPairPlatform);
   const saved = access?.address ?? '';
+  const endpoints = access?.endpoints ?? [];
   const address = draft ?? saved;
   const edited = address.trim() !== '' && address.trim() !== saved;
   // Without a detected address there is nothing to pair against until one is entered.
   const unreachable = !!access && !access.address;
+  const endpointOptions =
+    endpoints.length > 1
+      ? [
+          ...endpoints.map((endpoint) => ({
+            value: endpoint.address,
+            label:
+              endpoint.kind === 'tailscale'
+                ? t('office.endpointTailscale')
+                : t('office.endpointLan'),
+          })),
+          ...(saved && !endpoints.some((endpoint) => endpoint.address === saved)
+            ? [{ value: saved, label: t('office.endpointCustom') }]
+            : []),
+        ]
+      : null;
   const pair =
     access?.address && access.cert_sha256 && code
       ? `pair wss://${access.address} ${code.code} --cert-sha256 ${access.cert_sha256}`
@@ -137,17 +93,36 @@ export function AddMachineDialog({ pairing, connected }: { pairing: Pairing; con
                 : 'office.runHint',
             )}
           </p>
-          {access?.install_script_url && (
-            <Segmented
-              size="sm"
-              aria-label={t('office.platform')}
-              value={platform}
-              onChange={setPlatform}
-              options={[
-                { value: 'unix' as const, label: t('office.platformUnix') },
-                { value: 'windows' as const, label: t('office.platformWindows') },
-              ]}
-            />
+          {(endpointOptions || access?.install_script_url) && (
+            <div className={css.controls}>
+              {endpointOptions && (
+                <Segmented
+                  data-testid="remote-endpoint"
+                  size="sm"
+                  aria-label={t('office.network')}
+                  value={saved}
+                  disabled={pairing.pending}
+                  onChange={(next) => {
+                    if (next === saved || pairing.pending) return;
+                    setDraft(null);
+                    void pairing.apply(next);
+                  }}
+                  options={endpointOptions}
+                />
+              )}
+              {access?.install_script_url && (
+                <Segmented
+                  size="sm"
+                  aria-label={t('office.platform')}
+                  value={platform}
+                  onChange={setPlatform}
+                  options={[
+                    { value: 'unix' as const, label: t('office.platformUnix') },
+                    { value: 'windows' as const, label: t('office.platformWindows') },
+                  ]}
+                />
+              )}
+            </div>
           )}
           {command ? (
             <Command

@@ -9,7 +9,7 @@ mod state;
 
 pub use host::{
     ExecutionLiveness, Machine, MachineConfig, MachineError, MachineHandle, MachineStatus,
-    OutputRecordPolicy, ReconnectPolicy, RegisteredHarness,
+    OutputRecordPolicy, ReconnectPolicy, RegisteredHarness, RouteUpdateHook,
 };
 pub use resources::{agent_directory, resolve_content_file, workspace_directory};
 

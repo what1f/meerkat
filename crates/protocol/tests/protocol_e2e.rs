@@ -1207,6 +1207,7 @@ fn runtime_hello_frame() -> RuntimeFrame {
             runtime_instance_id: "runtime_instance_1".into(),
             heartbeat_interval_ms: 5_000,
             max_message_bytes: SERVER_LIMIT as u64,
+            routes: Vec::new(),
         })),
     }
 }

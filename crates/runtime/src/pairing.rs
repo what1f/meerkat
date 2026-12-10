@@ -81,6 +81,7 @@ impl RuntimeApplication {
         Ok(PairMachineResponse {
             machine_id,
             device_credential,
+            routes: Vec::new(),
         })
     }
 

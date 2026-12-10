@@ -7,8 +7,9 @@ export type CommandProps = Omit<UIProps, 'className' | 'style'> & {
   copyLabel: string;
   copiedLabel: string;
 };
-// Long arguments such as fingerprints show their ends; copying always takes the full text.
+// Long opaque arguments such as tokens and fingerprints show their ends; URLs stay readable.
 const maxPart = 32;
+const isUrl = (part: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(part);
 export function Command({ text, copyLabel, copiedLabel, ...rest }: CommandProps) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -19,7 +20,7 @@ export function Command({ text, copyLabel, copiedLabel, ...rest }: CommandProps)
         {text.split(' ').map((part, i) => (
           <Fragment key={i}>
             {i > 0 && ' '}
-            {part.length > maxPart ? (
+            {part.length > maxPart && !isUrl(part) ? (
               <span title={part}>{`${part.slice(0, 4)}…${part.slice(-4)}`}</span>
             ) : (
               <span>{part}</span>

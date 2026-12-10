@@ -183,12 +183,15 @@ impl Default for ExecutionLiveness {
     }
 }
 
+pub type RouteUpdateHook = Arc<dyn Fn(Vec<String>) + Send + Sync>;
+
 pub struct Machine {
     session_idle_timeout: Duration,
     liveness: ExecutionLiveness,
     output_records: OutputRecordPolicy,
     capability_cli: Option<PathBuf>,
-    link_endpoint: Option<(String, String)>,
+    link_endpoints: Option<(Vec<String>, String)>,
+    on_routes_updated: Option<RouteUpdateHook>,
     cert_sha256: Option<String>,
     device_credential: String,
     config: MachineConfig,
@@ -199,7 +202,8 @@ impl Machine {
     pub fn new(config: MachineConfig) -> Self {
         Self {
             session_idle_timeout: sessions::DEFAULT_IDLE_TIMEOUT,
-            link_endpoint: None,
+            link_endpoints: None,
+            on_routes_updated: None,
             cert_sha256: None,
             device_credential: String::new(),
             config,
@@ -244,7 +248,18 @@ impl Machine {
     }
     pub fn with_link_endpoint(mut self, url: String, secret: String) -> Self {
         self.device_credential = secret.clone();
-        self.link_endpoint = Some((url, secret));
+        self.link_endpoints = Some((vec![url], secret));
+        self
+    }
+
+    pub fn with_link_endpoints(mut self, urls: Vec<String>, secret: String) -> Self {
+        self.device_credential = secret.clone();
+        self.link_endpoints = Some((urls, secret));
+        self
+    }
+
+    pub fn with_route_update_hook(mut self, hook: RouteUpdateHook) -> Self {
+        self.on_routes_updated = Some(hook);
         self
     }
 
@@ -357,7 +372,11 @@ impl Machine {
             capability_cli: self.capability_cli,
             root,
             runtime_run,
-            link_endpoint: self.link_endpoint,
+            link_routes: self
+                .link_endpoints
+                .map(|(urls, secret)| (std::sync::RwLock::new(urls), secret)),
+            active_link_url: std::sync::RwLock::new(None),
+            on_routes_updated: self.on_routes_updated,
             cert_sha256: self.cert_sha256,
             device_credential: self.device_credential,
             state_path,
@@ -517,7 +536,9 @@ struct Inner {
     config: MachineConfig,
     root: PathBuf,
     runtime_run: PathBuf,
-    link_endpoint: Option<(String, String)>,
+    link_routes: Option<(std::sync::RwLock<Vec<String>>, String)>,
+    active_link_url: std::sync::RwLock<Option<String>>,
+    on_routes_updated: Option<RouteUpdateHook>,
     cert_sha256: Option<String>,
     device_credential: String,
     state_path: PathBuf,

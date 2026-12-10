@@ -112,6 +112,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ReactionCatalog,
         ReactionCatalogItem,
         RemoteAccess,
+        RemoteEndpoint,
+        RemoteEndpointKind,
         RenameMachineRequest,
         ResourceRef,
         RevokeMachineRequest,

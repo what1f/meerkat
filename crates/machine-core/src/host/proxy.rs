@@ -367,15 +367,28 @@ pub(super) async fn download_resource(
     context: AgentRunContext,
     directory: &std::path::Path,
 ) -> Result<PathBuf, MachineError> {
-    if !inner
-        .link_endpoint
-        .as_ref()
-        .is_some_and(|(url, _)| url.starts_with("wss://"))
+    let active_url = inner
+        .active_link_url
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .or_else(|| {
+            inner.link_routes.as_ref().and_then(|(routes, _)| {
+                routes
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .first()
+                    .cloned()
+            })
+        });
+    if !active_url
+        .as_deref()
+        .is_some_and(|url| url.starts_with("wss://"))
     {
         return crate::resources::download_resource(
             &inner.resource_http,
             &inner.runtime_run,
-            inner.link_endpoint.as_ref().map(|(url, _)| url.as_str()),
+            active_url.as_deref(),
             resource,
             context,
             directory,

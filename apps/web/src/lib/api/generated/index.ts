@@ -82,6 +82,8 @@ export type { ProviderOnboardingState } from './ProviderOnboardingState';
 export type { ReactionCatalog } from './ReactionCatalog';
 export type { ReactionCatalogItem } from './ReactionCatalogItem';
 export type { RemoteAccess } from './RemoteAccess';
+export type { RemoteEndpoint } from './RemoteEndpoint';
+export type { RemoteEndpointKind } from './RemoteEndpointKind';
 export type { RenameMachineRequest } from './RenameMachineRequest';
 export type { ResourceRef } from './ResourceRef';
 export type { RevokeMachineRequest } from './RevokeMachineRequest';

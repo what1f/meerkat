@@ -33,7 +33,15 @@ pub fn validate_runtime_frame(frame: &RuntimeFrame) -> Result<(), Status> {
             } else if hello.max_message_bytes == 0 {
                 Err(Status::invalid_argument("invalid_max_message_bytes"))
             } else {
-                require_text(&hello.runtime_instance_id, "runtime_instance_id")
+                require_text(&hello.runtime_instance_id, "runtime_instance_id")?;
+                for route in &hello.routes {
+                    if !route.starts_with("wss://")
+                        || crate::tls::validate_url(route, None).is_err()
+                    {
+                        return Err(Status::invalid_argument("invalid_runtime_route"));
+                    }
+                }
+                Ok(())
             }
         }
         Some(runtime_frame::Frame::AssignExecution(assign)) => validate_assign_execution(assign),

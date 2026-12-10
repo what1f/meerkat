@@ -8,6 +8,11 @@
   margin: 0;
 }
 
+.controls {
+  display: flex;
+  gap: 8px;
+}
+
 /* Margins center the dot and the controls on their line without touching their look. */
 .state {
   display: flex;
