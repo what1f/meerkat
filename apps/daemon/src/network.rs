@@ -140,11 +140,20 @@ async fn probe_tailscale_cli() -> TailscaleProbe {
         Ok(Some(stdout)) => parse_tailscale_status(&stdout),
         Ok(None) => TailscaleProbe::Unavailable,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // launchd on macOS uses a minimal PATH without Homebrew or /usr/local/bin.
             #[cfg(target_os = "macos")]
             {
-                const MACOS_APP_CLI: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
-                if let Ok(Some(stdout)) = run_tailscale_status(MACOS_APP_CLI).await {
-                    return parse_tailscale_status(&stdout);
+                const MACOS_FALLBACKS: &[&str] = &[
+                    "/opt/homebrew/bin/tailscale",
+                    "/usr/local/bin/tailscale",
+                    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+                ];
+                for candidate in MACOS_FALLBACKS {
+                    match run_tailscale_status(candidate).await {
+                        Ok(Some(stdout)) => return parse_tailscale_status(&stdout),
+                        Ok(None) => continue,
+                        Err(_) => continue,
+                    }
                 }
             }
             TailscaleProbe::Unavailable
@@ -161,6 +170,11 @@ async fn run_tailscale_status(executable: &str) -> io::Result<Option<String>> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    #[cfg(target_os = "macos")]
+    if executable.ends_with("/Contents/MacOS/Tailscale") && std::env::var_os("SHLVL").is_none() {
+        // The macOS app binary enters CLI mode only when launched from a shell environment.
+        command.env("SHLVL", "1");
+    }
     #[cfg(windows)]
     {
         command.creation_flags(0x0800_0000);
