@@ -222,6 +222,28 @@ impl Runtime {
         Ok(self.provider(workspace_id)?.channels.read().await.clone())
     }
 
+    pub(crate) async fn management_channels(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Vec<ChannelDefinition>, RuntimeError> {
+        let provider = self.provider(workspace_id)?;
+        if provider.active.load(Ordering::Acquire) {
+            return Ok(provider.channels.read().await.clone());
+        }
+        let (host, temporary) = self.lifecycle_host(workspace_id).await?;
+        let result = host
+            .channels()
+            .await
+            .map_err(|source| RuntimeError::Provider {
+                workspace_id: workspace_id.clone(),
+                source,
+            });
+        if temporary {
+            let _ = host.shutdown().await;
+        }
+        result
+    }
+
     pub async fn shutdown(&self) -> Result<(), RuntimeError> {
         let mut tasks = {
             let mut tasks = self

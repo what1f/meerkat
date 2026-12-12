@@ -157,3 +157,125 @@ async fn paused_send(db: &Path) -> Result<(), String> {
         .map_err(err)?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn paused_workspace_allows_management_without_messaging() {
+    use meerkat_protocol::RuntimePeer;
+
+    let (_temp, app, state) = profile_application().await;
+    let peer = RuntimePeerAdapter::new(app.clone());
+    let workspace = WorkspaceRef {
+        workspace_id: "profile_workspace".into(),
+    };
+    let paused = app
+        .set_workspace_state(meerkat_protocol::SetWorkspaceStateRequest {
+            request_id: "pause-ws".into(),
+            workspace: Some(workspace.clone()),
+            desired_state: meerkat_protocol::DesiredState::Paused,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        paused.observed_state,
+        meerkat_protocol::ObservedState::Paused
+    );
+
+    let inits_before = state.inits.load(Ordering::SeqCst);
+    let created = app
+        .create_agent(CreateAgentRequest {
+            request_id: "paused-create".into(),
+            agent: Some(AgentRef {
+                workspace_id: "profile_workspace".into(),
+                agent_id: "paused_new_agent".into(),
+            }),
+            name: "Paused New".into(),
+            machine_id: "profile-machine".into(),
+            harness_id: "fixture".into(),
+            model: "fixture".into(),
+            provider_agent_config_json: json!({"mode": "new"}).to_string(),
+            provider_agent_secrets_json: "{}".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let created_channels = created
+        .attention
+        .as_ref()
+        .map(|a| a.channels.len())
+        .unwrap_or(0);
+    assert!(
+        created_channels > 0,
+        "paused create_agent must populate default channel attention"
+    );
+
+    let onboarding = app
+        .get_agent_onboarding(meerkat_protocol::GetAgentOnboardingRequest {
+            request_id: "paused-onboarding".into(),
+            agent: created.agent.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(onboarding.status, meerkat_protocol::OnboardingStatus::Ready);
+    assert_eq!(
+        state.inits.load(Ordering::SeqCst),
+        inits_before,
+        "paused create_agent and onboarding must not start provider reception"
+    );
+
+    let updated = app
+        .update_agent(UpdateAgentRequest {
+            request_id: "paused-update".into(),
+            agent: created.agent.clone(),
+            name: Some("Paused Renamed".into()),
+            attention: created.attention.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(updated.name, "Paused Renamed");
+
+    let interfaces = peer
+        .list_provider_interfaces(meerkat_protocol::ListProviderInterfacesRequest {
+            request_id: "paused-interfaces".into(),
+            workspace: Some(workspace.clone()),
+        })
+        .await
+        .unwrap();
+    assert!(
+        interfaces
+            .interfaces
+            .iter()
+            .any(|item| item.interface_id == "fixture.echo")
+    );
+    let echoed = peer
+        .invoke_provider_interface(meerkat_protocol::InvokeProviderInterfaceRequest {
+            request_id: "paused-echo".into(),
+            workspace: Some(workspace.clone()),
+            interface_id: "fixture.echo".into(),
+            input_json: json!({"value": "paused-ok"}).to_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        echoed.output_json,
+        json!({"value": "paused-ok"}).to_string()
+    );
+
+    let after = app
+        .get_workspace(meerkat_protocol::GetWorkspaceRequest {
+            request_id: "paused-check".into(),
+            workspace: Some(workspace),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        after.observed_state,
+        meerkat_protocol::ObservedState::Paused
+    );
+    assert!(
+        state.shutdowns.load(Ordering::SeqCst) >= state.inits.load(Ordering::SeqCst),
+        "temporary lifecycle hosts must be shut down after paused management calls"
+    );
+
+    app.shutdown().await.unwrap();
+}

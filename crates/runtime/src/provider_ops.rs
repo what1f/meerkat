@@ -185,12 +185,17 @@ impl Runtime {
         interface_id: String,
         input: serde_json::Value,
     ) -> Result<serde_json::Value, RuntimeError> {
-        self.require_active(workspace_id)?;
-        let result = self
-            .host(workspace_id)
-            .await?
-            .invoke_interface(interface_id, input)
-            .await;
+        let (host, temporary) = self.lifecycle_host(workspace_id).await?;
+        let result = async {
+            if temporary {
+                host.init().await?;
+            }
+            host.invoke_interface(interface_id, input).await
+        }
+        .await;
+        if temporary {
+            let _ = host.shutdown().await;
+        }
         if let Err(error) = &result {
             // Never log interface input or upstream error text: either can contain secrets.
             if let Some((step, code, status)) = error.upstream_diagnostic() {
@@ -238,12 +243,18 @@ impl Runtime {
         &self,
         workspace_id: &WorkspaceId,
     ) -> Result<Vec<InterfaceCatalogEntry>, RuntimeError> {
-        self.require_active(workspace_id)?;
-        self.host(workspace_id)
-            .await?
-            .list_interfaces()
-            .await
-            .map_err(Into::into)
+        let (host, temporary) = self.lifecycle_host(workspace_id).await?;
+        let result = async {
+            if temporary {
+                host.init().await?;
+            }
+            host.list_interfaces().await
+        }
+        .await;
+        if temporary {
+            let _ = host.shutdown().await;
+        }
+        result.map_err(Into::into)
     }
 
     pub async fn validate_run_context(

@@ -238,6 +238,47 @@ impl FeishuProvider {
         })
     }
 
+    async fn agent_client(
+        &self,
+        context: &AgentContext,
+    ) -> Result<WorkspaceStateRef, ProviderError> {
+        if let Ok(state) = self.state(&context.workspace_id.to_string(), &context.agent_id) {
+            return Ok(state);
+        }
+        let app_secret = context
+            .provider_secrets()
+            .read("app_secret")
+            .await?
+            .expose_secret()
+            .trim()
+            .to_owned();
+        if app_secret.is_empty() {
+            return Err(ProviderError::InvalidInput {
+                field: "app_secret",
+            });
+        }
+        let saved_state = context.storage().agent_state(&context.agent_id).await?;
+        let app_id = config_text(&context.new_provider_agent_config, "app_id")
+            .or_else(|| config_text(&context.new_provider_agent_config, "provider_handle"))
+            .or_else(|| config_text(&saved_state, "app_id"))
+            .ok_or(ProviderError::InvalidInput { field: "app_id" })?;
+        let domain = configured_domain(
+            &context.new_provider_agent_config,
+            &context.workspace_config,
+        )?;
+        let client = Arc::new(
+            SharedClient::new(self.transport.clone(), Credentials::app(app_id, app_secret))
+                .map_err(|_| ProviderError::InvalidInput {
+                    field: "feishu_credentials",
+                })?
+                .with_domain(domain),
+        );
+        Ok(WorkspaceStateRef {
+            client,
+            auth: Auth::Tenant,
+        })
+    }
+
     fn replace_state(&self, workspace_id: String, state: WorkspaceState) {
         if let Ok(mut states) = self.workspaces.lock() {
             if let Some(previous) = states.insert(workspace_id, state) {
@@ -767,14 +808,15 @@ impl Provider for FeishuProvider {
                 );
                 crate::identity::save(context.storage(), workspace_state, &directory).await?;
             }
-            let init_context = self
+            let Some(init_context) = self
                 .contexts
                 .lock()
                 .ok()
                 .and_then(|contexts| contexts.get(&context.workspace_id.to_string()).cloned())
-                .ok_or(ProviderError::NotFound {
-                    entity: "workspace",
-                })?;
+            else {
+                // Paused workspaces manage Agents without starting event reception.
+                return Ok(());
+            };
             // Task availability is optional and does not prevent this Agent from receiving IM.
             let _ = crate::agent_tasks::initialize_existing_tasklist(
                 &init_context,
@@ -872,7 +914,7 @@ impl Provider for FeishuProvider {
         context: meerkat_provider::AgentContext,
     ) -> ProviderFuture<'a, ()> {
         Box::pin(async move {
-            let state = self.state(&context.workspace_id.to_string(), &context.agent_id)?;
+            let state = self.agent_client(&context).await?;
             let profile = context.new_provider_agent_config.clone();
             let display_name = context.name.trim().to_owned();
             let description = context.bio.trim().to_owned();

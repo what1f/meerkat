@@ -342,7 +342,7 @@ impl RuntimeApplication {
         let runtime = self.runtime()?;
         let workspace = runtime.database().workspace_record(&workspace_id).await?;
         let provider_agent_secrets = parse_secrets(&request.provider_agent_secrets_json)?;
-        let channels = runtime.channels(&workspace_id).await?;
+        let channels = runtime.management_channels(&workspace_id).await?;
         let attention = attention_record(&channels, request.attention)?;
         let candidate = AgentRecord {
             workspace_id: workspace_id.clone(),
@@ -568,7 +568,7 @@ impl RuntimeApplication {
                 .collect();
         }
         if let Some(attention) = request.attention {
-            let channels = runtime.channels(&workspace_id).await?;
+            let channels = runtime.management_channels(&workspace_id).await?;
             record.attention = attention_record(&channels, Some(attention))?;
         }
         record.updated_at = now_millis();
@@ -761,47 +761,53 @@ impl RuntimeApplication {
             .database()
             .agent_record(&workspace_id, &agent_id)
             .await?;
-        let host = runtime.host(&workspace_id).await?;
-        let state = host
-            .agent_onboarding(
-                agent.agent_id.clone(),
-                agent.name.clone(),
-                agent.provider_agent_config.clone(),
-                action,
-                payload,
-            )
-            .await?;
-        if state.status == crate::ProviderOnboardingStatus::Ready {
-            // A new app leaves onboarding only once; later reads see an existing one.
-            let first_ready = awaiting_onboarding(&agent);
-            agent.provider_state = runtime
-                .database()
-                .agent_provider_state(&workspace_id, &agent_id)
+        let (host, temporary) = runtime.lifecycle_host(&workspace_id).await?;
+        let result = async {
+            let state = host
+                .agent_onboarding(
+                    agent.agent_id.clone(),
+                    agent.name.clone(),
+                    agent.provider_agent_config.clone(),
+                    action,
+                    payload,
+                )
                 .await?;
-            if let (Some(target), Some(updates)) = (
-                agent.provider_agent_config.as_object_mut(),
-                state.agent_config_updates.as_object(),
-            ) {
-                for (key, value) in updates {
-                    target.insert(key.clone(), value.clone());
+            if state.status == crate::ProviderOnboardingStatus::Ready {
+                // A new app leaves onboarding only once; later reads see an existing one.
+                let first_ready = awaiting_onboarding(&agent);
+                agent.provider_state = runtime
+                    .database()
+                    .agent_provider_state(&workspace_id, &agent_id)
+                    .await?;
+                if let (Some(target), Some(updates)) = (
+                    agent.provider_agent_config.as_object_mut(),
+                    state.agent_config_updates.as_object(),
+                ) {
+                    for (key, value) in updates {
+                        target.insert(key.clone(), value.clone());
+                    }
                 }
+                agent.updated_at = now_millis();
+                let agent = runtime
+                    .database()
+                    .update_agent_record_with_secrets(agent, &serde_json::json!({}))
+                    .await?;
+                host.create_agent(agent_id.clone(), provider_agent_spec(&agent))
+                    .await?;
+                if first_ready {
+                    self.push_first_profile(&host, &agent).await;
+                }
+                runtime
+                    .configure_agent(&workspace_id, agent_runtime_config(&workspace, agent)?)
+                    .await?;
             }
-            agent.updated_at = now_millis();
-            let agent = runtime
-                .database()
-                .update_agent_record_with_secrets(agent, &serde_json::json!({}))
-                .await?;
-            let host = runtime.host(&workspace_id).await?;
-            host.create_agent(agent_id.clone(), provider_agent_spec(&agent))
-                .await?;
-            if first_ready {
-                self.push_first_profile(&host, &agent).await;
-            }
-            runtime
-                .configure_agent(&workspace_id, agent_runtime_config(&workspace, agent)?)
-                .await?;
+            Ok::<_, RuntimeError>(agent_onboarding_dto(&workspace, &agent_id, state))
         }
-        Ok(agent_onboarding_dto(&workspace, &agent_id, state))
+        .await;
+        if temporary {
+            let _ = host.shutdown().await;
+        }
+        result
     }
 
     // The chat app is created without a profile, so the one filled in here goes

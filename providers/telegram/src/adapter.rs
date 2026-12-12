@@ -154,6 +154,34 @@ impl TelegramProvider {
             })
     }
 
+    async fn agent_client(
+        &self,
+        context: &AgentContext,
+    ) -> Result<Arc<SharedClient>, ProviderError> {
+        if let Ok(client) = self.state(&context.workspace_id.to_string(), &context.agent_id) {
+            return Ok(client);
+        }
+        let token = context
+            .provider_secrets()
+            .read("bot_token")
+            .await?
+            .expose_secret()
+            .trim()
+            .to_owned();
+        let account_id = token
+            .split_once(':')
+            .map(|(id, _)| id)
+            .filter(|id| !id.trim().is_empty())
+            .ok_or(ProviderError::InvalidInput { field: "bot_token" })?
+            .to_owned();
+        let endpoint = api_endpoint(&context.workspace_config)?;
+        Ok(Arc::new(
+            SharedClient::new(self.transport.clone(), Credentials::new(account_id, token))
+                .map_err(|_| ProviderError::InvalidInput { field: "bot_token" })?
+                .with_domain(endpoint),
+        ))
+    }
+
     fn replace_state(&self, workspace_id: String, state: WorkspaceState) {
         if let Ok(mut states) = self.workspaces.lock() {
             if let Some(previous) = states.insert(workspace_id, state) {
@@ -745,14 +773,15 @@ impl Provider for TelegramProvider {
                     retryable: false,
                 })?;
             }
-            let init_context = self
+            let Some(init_context) = self
                 .contexts
                 .lock()
                 .ok()
                 .and_then(|contexts| contexts.get(&context.workspace_id.to_string()).cloned())
-                .ok_or(ProviderError::NotFound {
-                    entity: "workspace",
-                })?;
+            else {
+                // Paused workspaces manage Agents without starting polling.
+                return Ok(());
+            };
             let offset_key = format!(
                 "telegram/{}/agent/{}/poll_offset",
                 context.workspace_id, context.agent_id
@@ -831,7 +860,7 @@ impl Provider for TelegramProvider {
 
     fn update_agent<'a>(&'a self, context: AgentContext) -> ProviderFuture<'a, ()> {
         Box::pin(async move {
-            let client = self.state(&context.workspace_id.to_string(), &context.agent_id)?;
+            let client = self.agent_client(&context).await?;
             let name = context.name;
             let description = context.bio;
             let profile = context.new_provider_agent_config;
