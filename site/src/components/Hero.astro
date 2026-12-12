@@ -1,8 +1,8 @@
 ---
 import { Picture } from 'astro:assets';
 import Icon from './Icon.astro';
-import day from '../assets/hero/day-restored.png';
-import night from '../assets/hero/night-restored.png';
+import day from '../assets/hero/day-restored.jpg';
+import night from '../assets/hero/night-restored.jpg';
 import { dicts, pathFor, type Lang } from '../i18n';
 import { repo } from '../site';
 
@@ -10,8 +10,7 @@ interface Props { lang: Lang }
 const { lang } = Astro.props;
 const t = dicts[lang];
 const download = pathFor(lang, 'download');
-// Account for the full image width behind the object-fit crop, not just the viewport.
-const sceneSizes = '(max-width: 722px) 128vw, (max-width: 860px) 925px, max(100vw, clamp(933px, 146svh, 1429px))';
+const sceneSizes = '(max-width: 760px) 150vw, 100vw';
 ---
 <section class="hero">
   <div class="scene" aria-hidden="true">
@@ -23,9 +22,9 @@ const sceneSizes = '(max-width: 722px) 128vw, (max-width: 860px) 925px, max(100v
         src={art.src}
         alt=""
         quality={90}
-        widths={[800, 1200, art.src.width]}
+        widths={[800, 1200, 1920, art.src.width]}
         sizes={sceneSizes}
-        loading="lazy"
+        loading="eager"
         fetchpriority="high"
       />
     ))}
@@ -80,70 +79,72 @@ const sceneSizes = '(max-width: 722px) 128vw, (max-width: 860px) 925px, max(100v
     position: relative;
     display: flex;
     align-items: center;
-    min-height: clamp(640px, 100svh, 980px);
-    padding: var(--nav-h) 0 clamp(120px, 18vh, 200px);
+    justify-content: center;
+    min-height: clamp(640px, 100svh, 960px);
+    padding: calc(var(--nav-h) + clamp(24px, 5vh, 60px)) 0 clamp(180px, 27vh, 280px);
     overflow: clip;
-    /* Sky behind the copy; the last pixel row belongs to the page. */
-    background: linear-gradient(180deg, transparent 60%, var(--ground) 60%), var(--sky-wash);
+    background: var(--ground);
   }
 
   .scene {
     position: absolute;
     inset: 0;
     z-index: 0;
-    animation: dawn 1.6s var(--ease) both;
+    animation: dawn 1.2s var(--ease) both;
   }
 
-  /* Fit the width and sit on the bottom edge; taller screens get more sky above. */
-  .scene :global(.art) {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    width: 100%;
-    height: auto;
-    min-height: 82%;
-    object-fit: cover;
-    object-position: 75% 100%;
-    mask-image: linear-gradient(180deg, transparent, #000 14%);
-  }
-
-  /* Day for the light theme, night for the dark; the hidden one never loads. */
-  :global([data-theme='light']) .scene :global(.art-dark),
-  :global([data-theme='dark']) .scene :global(.art-light) {
-    display: none;
-  }
-
-  /* Shade the open sky behind the copy, then let the sand sink into the page. */
-  .scene::before,
-  .scene::after {
+  .scene :global(picture) {
     position: absolute;
     inset: 0;
+    display: block;
+  }
+
+  .scene :global(.art) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 100%;
+    transition: opacity 600ms var(--ease);
+  }
+
+  /* Smooth crossfade between light and dark desert scenes */
+  :global([data-theme='light']) .scene :global(.art-dark),
+  :global([data-theme='dark']) .scene :global(.art-light) {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Seamlessly melt the bottom sand edge into the page ground */
+  .hero::after {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 1;
+    height: clamp(72px, 11vh, 120px);
     pointer-events: none;
     content: '';
-  }
-
-  .scene::before {
-    background: linear-gradient(90deg, var(--sky-veil), transparent 52%);
-  }
-
-  .scene::after {
     background: linear-gradient(
       180deg,
-      transparent 58%,
-      color-mix(in srgb, var(--ground) 35%, transparent) 78%,
-      var(--ground) 98%
+      transparent 0%,
+      color-mix(in srgb, var(--ground) 52%, transparent) 64%,
+      var(--ground) 100%
     );
   }
 
   .copy {
     position: relative;
-    z-index: 1;
+    z-index: 2;
+    display: grid;
+    justify-items: center;
+    text-align: center;
   }
 
   .title {
-    font-size: clamp(42px, 5.4vw, 76px);
+    font-size: clamp(40px, 5.4vw, 72px);
     font-weight: 600;
-    line-height: 1.16;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
     text-shadow: var(--sky-text-shadow);
   }
 
@@ -153,93 +154,70 @@ const sceneSizes = '(max-width: 722px) 128vw, (max-width: 860px) 925px, max(100v
   }
 
   .sub {
-    max-width: 23em;
-    margin: 24px 0 0;
-    font-size: var(--fs-lede);
-    line-height: 1.7;
+    max-width: 34em;
+    margin: 22px auto 0;
+    font-size: clamp(16px, 1.35vw, 18.5px);
+    line-height: 1.72;
     color: var(--ink-2);
-    text-wrap: pretty;
+    text-wrap: balance;
+    text-shadow: var(--sky-text-shadow);
   }
 
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
-    margin-top: 40px;
+    justify-content: center;
+    margin-top: 34px;
   }
 
   .copy > * {
     animation: rise 0.9s var(--ease) both;
-    animation-delay: 0.25s;
+    animation-delay: 0.18s;
   }
 
   .copy > :nth-child(2) {
-    animation-delay: 0.33s;
+    animation-delay: 0.26s;
   }
 
   .copy > :nth-child(3) {
-    animation-delay: 0.41s;
+    animation-delay: 0.34s;
   }
 
   @keyframes dawn {
     from {
       opacity: 0;
-      transform: scale(1.04);
+      transform: scale(1.025);
     }
   }
 
   @keyframes rise {
     from {
       opacity: 0;
-      transform: translateY(16px);
+      transform: translateY(14px);
     }
   }
 
-  /* Narrow screens: copy over the sky, the board below it. */
-  @media (max-width: 860px) {
+  @media (max-width: 760px) {
     .hero {
-      flex-direction: column;
-      align-items: stretch;
-      min-height: auto;
-      padding: calc(var(--nav-h) + 40px) 0 0;
-      background: var(--sky-wash);
-    }
-
-    .scene {
-      position: relative;
-      inset: auto;
-      order: 2;
-      margin-top: 8px;
+      min-height: clamp(600px, 92svh, 760px);
+      padding: calc(var(--nav-h) + 32px) 0 clamp(170px, 28vh, 230px);
     }
 
     .scene :global(.art) {
-      position: static;
-      height: min(72vw, 520px);
-      min-height: 0;
-      object-position: 82% 50%;
-      mask-image: linear-gradient(180deg, transparent, #000 32%);
-    }
-
-    .scene::before {
-      display: none;
-    }
-
-    .copy {
-      order: 1;
-      text-align: center;
+      object-position: 78% 100%;
     }
 
     .title {
-      font-size: clamp(36px, 9.6vw, 56px);
+      font-size: clamp(32px, 8.8vw, 48px);
     }
 
     .sub {
-      margin-inline: auto;
+      max-width: 24em;
       font-size: var(--fs-body);
     }
 
     .actions {
-      justify-content: center;
       margin-top: 28px;
     }
   }

@@ -14,8 +14,8 @@ const download = pathFor(lang, 'download');
 ---
 <section class="open">
   <div class="sky" aria-hidden="true">
-    <Picture formats={['avif', 'webp']} class="art art-light" src={morning} alt="" widths={[800, 1200, 1672]} sizes="100vw" loading="lazy" />
-    <Picture formats={['avif', 'webp']} class="art art-dark" src={dusk} alt="" widths={[800, 1200, 1774]} sizes="100vw" loading="lazy" />
+    <Picture formats={['avif', 'webp']} class="art art-light" src={morning} alt="" quality={90} widths={[800, 1200, 1920, morning.width]} sizes="100vw" loading="lazy" />
+    <Picture formats={['avif', 'webp']} class="art art-dark" src={dusk} alt="" quality={90} widths={[800, 1200, 1920, dusk.width]} sizes="100vw" loading="lazy" />
   </div>
   <div class="wrap inner" data-reveal>
     <Image class="icon" src={icon} alt="" width={224} height={224} />
