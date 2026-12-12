@@ -215,6 +215,7 @@ impl MachineBroker {
                     meerkat_protocol::link::ListModels {
                         request_id: id,
                         harness_id: request.harness_id,
+                        provider_id: request.provider_id,
                     },
                 )),
             }))
@@ -229,8 +230,6 @@ impl MachineBroker {
             .ok_or_else(|| Status::unavailable("Models could not be loaded"))
     }
 
-    /// Store (`Some`) or remove (`None`) a Harness account on one Machine and
-    /// wait for its acknowledgement. Errors are stable reason codes.
     /// Execute a host-managed background monitor command on one Machine.
     pub async fn monitor_command(
         &self,
@@ -297,10 +296,13 @@ impl MachineBroker {
             .map_err(|error| RuntimeError::Application(format!("invalid monitor result: {error}")))
     }
 
+    /// Add/update (`Some`) or remove (`None`) a Harness provider account on one
+    /// Machine and wait for its acknowledgement. Errors are stable reason codes.
     pub async fn set_harness_credential(
         &self,
         machine_id: &str,
         harness_id: &str,
+        provider_id: Option<String>,
         credential: Option<meerkat_protocol::HarnessCredential>,
     ) -> Result<(), &'static str> {
         let connection = self
@@ -347,6 +349,7 @@ impl MachineBroker {
                     meerkat_protocol::link::SetHarnessCredential {
                         request_id: id,
                         harness_id: harness_id.to_owned(),
+                        provider_id,
                         credential,
                     },
                 )),
@@ -361,6 +364,7 @@ impl MachineBroker {
             "" => Ok(()),
             "invalid_key" => Err("invalid_key"),
             "unreachable" => Err("unreachable"),
+            "no_models" => Err("no_models"),
             _ => Err("machine_rejected"),
         }
     }

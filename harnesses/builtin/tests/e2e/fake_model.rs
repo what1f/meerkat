@@ -51,6 +51,7 @@ fn handle(stream: TcpStream, key: &str, recorded: &Mutex<Vec<Recorded>>) -> std:
     reader.read_line(&mut request_line)?;
     let mut length = 0usize;
     let mut authorization = None;
+    let mut x_api_key = None;
     loop {
         let mut line = String::new();
         reader.read_line(&mut line)?;
@@ -62,6 +63,7 @@ fn handle(stream: TcpStream, key: &str, recorded: &Mutex<Vec<Recorded>>) -> std:
             match name.trim().to_ascii_lowercase().as_str() {
                 "content-length" => length = value.trim().parse().unwrap_or(0),
                 "authorization" => authorization = Some(value.trim().to_owned()),
+                "x-api-key" => x_api_key = Some(value.trim().to_owned()),
                 _ => {}
             }
         }
@@ -69,7 +71,8 @@ fn handle(stream: TcpStream, key: &str, recorded: &Mutex<Vec<Recorded>>) -> std:
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
     let mut stream = stream;
-    let authorized = authorization.as_deref() == Some(&*format!("Bearer {key}"));
+    let authorized = authorization.as_deref() == Some(&*format!("Bearer {key}"))
+        || x_api_key.as_deref() == Some(key);
     if !authorized {
         return respond(
             &mut stream,
@@ -92,9 +95,41 @@ fn handle(stream: TcpStream, key: &str, recorded: &Mutex<Vec<Recorded>>) -> std:
     }
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     recorded.lock().unwrap().push(Recorded {
-        authorization,
+        authorization: authorization.or(x_api_key),
         body: body.clone(),
     });
+    if request_line.contains("/responses") {
+        let sse = concat!(
+            "event: response.output_item.added\n",
+            "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"message\",\"id\":\"msg_r1\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+            "event: response.content_part.added\n",
+            "data: {\"type\":\"response.content_part.added\",\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n\n",
+            "event: response.output_text.delta\n",
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"responses-ok\"}\n\n",
+            "event: response.output_item.done\n",
+            "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"id\":\"msg_r1\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"responses-ok\"}]}}\n\n",
+            "event: response.completed\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n\n",
+        );
+        return respond(&mut stream, "200 OK", "text/event-stream", sse.as_bytes());
+    }
+    if request_line.contains("/messages") {
+        let sse = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-fake\",\"content\":[],\"usage\":{\"input_tokens\":6,\"output_tokens\":0}}}\n\n",
+            "event: content_block_start\n",
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"anthropic-ok\"}}\n\n",
+            "event: content_block_stop\n",
+            "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+            "event: message_delta\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n",
+            "event: message_stop\n",
+            "data: {\"type\":\"message_stop\"}\n\n",
+        );
+        return respond(&mut stream, "200 OK", "text/event-stream", sse.as_bytes());
+    }
     let model = body["model"].as_str().unwrap_or("fake-model").to_owned();
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let text = |message: &Value| message["content"].to_string();

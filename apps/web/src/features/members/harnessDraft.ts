@@ -1,7 +1,7 @@
 import type * as DTO from '../../lib/api/generated';
 import { parseArgs } from './args';
 import type { Draft } from './draft';
-import { builtinAccount } from '../builtin-agent';
+import { builtinAccounts } from '../builtin-agent';
 
 export function harnessDraft(
   base: Draft,
@@ -51,9 +51,9 @@ export function harnessDefaults(
   };
 }
 
-// The Built-in Agent needs an account on this Computer before it can work.
+// The Built-in Agent needs at least one model service on this Computer before it can work.
 export const needsSignIn = (machine: DTO.MachineCatalogItem | undefined, harness: string) =>
-  harness === 'builtin' && !!machine && !builtinAccount(machine);
+  harness === 'builtin' && !!machine && builtinAccounts(machine).length === 0;
 
 // New picks start at medium when the model offers it.
 export const defaultLevel = (levels: string[]) =>

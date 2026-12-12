@@ -596,6 +596,8 @@ impl wire::RuntimePeer for Peer {
                 display_name: "Default".into(),
                 description: String::new(),
                 available: true,
+                provider_id: None,
+                provider_name: None,
             }],
         })
     }

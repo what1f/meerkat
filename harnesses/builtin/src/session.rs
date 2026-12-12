@@ -25,9 +25,9 @@ use jimu_tools::{
 };
 use meerkat_harness::{
     AgentEvent, AgentEventKind, AgentEventStream, CancelReceipt, CloseReceipt, ExecuteRequest,
-    HarnessError, HarnessErrorCode, HarnessFuture, HarnessSession, SessionEntry, SessionHealth,
-    SessionRequest, SteerReceipt, ToolDefinition, ToolResultReceipt, ToolResultRequest,
-    ToolResultResource, prepare_native_skills,
+    HarnessApiProtocol, HarnessError, HarnessErrorCode, HarnessFuture, HarnessSession,
+    SessionEntry, SessionHealth, SessionRequest, SteerReceipt, ToolDefinition, ToolResultReceipt,
+    ToolResultRequest, ToolResultResource, prepare_native_skills,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -408,9 +408,9 @@ pub(crate) async fn open_session(
         return Err(HarnessError::invalid_config("config_fingerprint is empty"));
     }
 
-    let snapshot = harness.active_connection_snapshot()?;
+    let snapshot = harness.resolve_connection_snapshot(&request.config.model.model_id)?;
     let opened_auth_revision = snapshot.auth_revision;
-    harness.describe_model(&request.config.model.model_id)?;
+    let raw_model_id = snapshot.raw_model_id;
 
     let native_session_id = if resume {
         let id = request.native_session_id.clone().unwrap_or_default();
@@ -440,15 +440,20 @@ pub(crate) async fn open_session(
     let provider = Arc::new(Client::new(Arc::clone(&transport_dyn)));
 
     let (expected_model, api_key, get_api_key, max_tokens, headers) = match snapshot.connection {
-        ActiveConnection::ApiKey { base_url, api_key } => {
-            let mut model = Model::new(
-                request.config.model.model_id.clone(),
-                "custom",
-                ApiKind::OpenaiCompletions,
-                base_url,
-            );
+        ActiveConnection::ApiKey {
+            provider_id,
+            protocol,
+            base_url,
+            api_key,
+        } => {
+            let api_kind = match protocol {
+                HarnessApiProtocol::OpenaiCompletions => ApiKind::OpenaiCompletions,
+                HarnessApiProtocol::OpenaiResponses => ApiKind::OpenaiResponses,
+                HarnessApiProtocol::AnthropicMessages => ApiKind::AnthropicMessages,
+            };
+            let mut model = Model::new(raw_model_id.clone(), provider_id, api_kind, base_url);
             model.name = if request.config.model.display_name.is_empty() {
-                request.config.model.model_id.clone()
+                raw_model_id.clone()
             } else {
                 request.config.model.display_name.clone()
             };
@@ -466,13 +471,13 @@ pub(crate) async fn open_session(
         }
         ActiveConnection::Chatgpt { credentials } => {
             let mut model = Model::new(
-                request.config.model.model_id.clone(),
+                raw_model_id.clone(),
                 "openai-codex",
                 ApiKind::OpenaiCodexResponses,
                 CODEX_DEFAULT_BASE_URL,
             );
             model.name = if request.config.model.display_name.is_empty() {
-                request.config.model.model_id.clone()
+                raw_model_id.clone()
             } else {
                 request.config.model.display_name.clone()
             };
@@ -718,8 +723,6 @@ impl HarnessSession for BuiltinSession {
             )?;
             self.kit.reload_skills();
             self.kit.reload_instructions();
-            self.harness
-                .describe_model(&request.config.model.model_id)?;
 
             // Sync deferred host tools so rebind picks up added, removed, or schema-updated tools.
             let next_deferred =

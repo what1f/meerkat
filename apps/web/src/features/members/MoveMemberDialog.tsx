@@ -44,7 +44,7 @@ export function MoveMemberDialog({
   const t = useT();
   const [seed] = useState(() => seedFor(agent, target));
   const m = useBrainDraft(agent, seed);
-  const [signing, setSigning] = useState(false);
+  const [signing, setSigning] = useState<{ open: boolean; providerId?: string }>({ open: false });
   const { draft } = m;
   const ready = !!draft.harness_id && (!!draft.model || m.models.length === 0);
   return (
@@ -76,13 +76,14 @@ export function MoveMemberDialog({
           </>
         }
       >
-        <BrainColumns m={m} onSignIn={() => setSigning(true)} />
+        <BrainColumns m={m} onSignIn={(providerId) => setSigning({ open: true, providerId })} />
       </Dialog>
-      {signing && (
+      {signing.open && (
         <BuiltinSignInDialog
           machine={target}
-          open={signing}
-          onClose={() => setSigning(false)}
+          open={signing.open}
+          initialProviderId={signing.providerId}
+          onClose={() => setSigning({ open: false })}
           onSignedIn={() => m.set({ model: '', thinking_level: '' })}
         />
       )}

@@ -7,4 +7,4 @@ import type { ModelCatalog } from "./ModelCatalog";
 /**
  * Management inventory uses string enums; Machine link inventory keeps numeric fields.
  */
-export type HarnessInfo = { harness_id: string, display_name: string, availability: HarnessAvailability, version: string, reason: string, model_catalog: ModelCatalog | null, model_catalog_error: string, capabilities: Array<string>, default_environment_variables: Array<EnvironmentVariable>, default_launch_arguments: Array<string>, account: HarnessAccount | null, };
+export type HarnessInfo = { harness_id: string, display_name: string, availability: HarnessAvailability, version: string, reason: string, model_catalog: ModelCatalog | null, model_catalog_error: string, capabilities: Array<string>, default_environment_variables: Array<EnvironmentVariable>, default_launch_arguments: Array<string>, accounts: Array<HarnessAccount>, };

@@ -5,6 +5,8 @@ import type { UIProps } from './types';
 import css from './OptionColumn.module.css';
 export type OptionColumnProps = Omit<UIProps, 'className' | 'style'> & {
   title: string;
+  /** Optional controls placed at the right end of the column header. */
+  action?: ReactNode;
   /** The options. */
   children?: ReactNode;
   /** Shown in place of options when the column has none. */
@@ -12,10 +14,20 @@ export type OptionColumnProps = Omit<UIProps, 'className' | 'style'> & {
   /** A control that is not an option, such as a `Lever`. It sits below the listbox. */
   control?: ReactNode;
 };
-export function OptionColumn({ title, children, empty, control, ...rest }: OptionColumnProps) {
+export function OptionColumn({
+  title,
+  action,
+  children,
+  empty,
+  control,
+  ...rest
+}: OptionColumnProps) {
   return (
     <section {...rest} className={css.root} aria-label={title}>
-      <h3>{title}</h3>
+      <div className={css.head}>
+        <h3>{title}</h3>
+        {action && <div className={css['head-action']}>{action}</div>}
+      </div>
       {empty ? (
         <div className={css.empty}>{empty}</div>
       ) : (
@@ -25,6 +37,27 @@ export function OptionColumn({ title, children, empty, control, ...rest }: Optio
     </section>
   );
 }
+export type OptionColumnGroupProps = Omit<UIProps, 'className' | 'style'> & {
+  leading?: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+};
+OptionColumn.Group = function Group({
+  leading,
+  action,
+  children,
+  ...rest
+}: OptionColumnGroupProps) {
+  return (
+    <div {...rest} className={css.group}>
+      <span className={css['group-name']}>
+        {leading}
+        <span>{children}</span>
+      </span>
+      {action && <span className={css['group-action']}>{action}</span>}
+    </div>
+  );
+};
 export type OptionColumnItemProps = Omit<UIProps, 'className' | 'style'> & {
   selected?: boolean;
   dimmed?: boolean;

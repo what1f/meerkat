@@ -6,8 +6,9 @@ mod fake_model;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meerkat_harness::{
     AgentEventKind, AgentEventStream, ExecuteRequest, FailureCategory, HarnessAccountMethod,
-    HarnessAvailability, HarnessConfig, HarnessCredential, HarnessFactory, HarnessSession,
-    ModelRef, SessionRequest, ToolDefinition, ToolResultRequest, ToolResultResource,
+    HarnessApiProtocol, HarnessAvailability, HarnessConfig, HarnessCredential, HarnessFactory,
+    HarnessSession, ModelRef, SessionRequest, ToolDefinition, ToolResultRequest,
+    ToolResultResource,
 };
 use meerkat_harness_builtin::BuiltinHarness;
 use serde_json::json;
@@ -123,7 +124,7 @@ async fn builtin_agent_api_key_session_scenario() -> Result {
     let factory = BuiltinHarness::new(&home);
 
     // Signed out: the member fails with an authentication category.
-    assert_eq!(factory.account(), None);
+    assert!(factory.accounts().is_empty());
     let error = match factory.start(request(&agent, None)).await {
         Ok(_) => return Err("signed-out start must fail".into()),
         Err(error) => error,
@@ -133,11 +134,17 @@ async fn builtin_agent_api_key_session_scenario() -> Result {
 
     // The key is checked against the endpoint before anything is saved.
     let rejected = factory
-        .set_credential(Some(HarnessCredential::ApiKey {
-            base_url: format!("{}/v1", model.url()),
-            api_key: "sk-wrong".into(),
-            model: None,
-        }))
+        .set_credential(
+            None,
+            Some(HarnessCredential::ApiKey {
+                name: "Primary".into(),
+                preset: Some("custom".into()),
+                protocol: HarnessApiProtocol::OpenaiCompletions,
+                base_url: format!("{}/v1", model.url()),
+                api_key: "sk-wrong".into(),
+                manual_models: Vec::new(),
+            }),
+        )
         .await
         .err()
         .ok_or("a wrong key must be rejected")?;
@@ -147,36 +154,47 @@ async fn builtin_agent_api_key_session_scenario() -> Result {
         .local_addr()?
         .port();
     let unreachable = factory
-        .set_credential(Some(HarnessCredential::ApiKey {
-            base_url: format!("http://127.0.0.1:{closed}/v1"),
-            api_key: API_KEY.into(),
-            model: None,
-        }))
+        .set_credential(
+            None,
+            Some(HarnessCredential::ApiKey {
+                name: "Primary".into(),
+                preset: Some("custom".into()),
+                protocol: HarnessApiProtocol::OpenaiCompletions,
+                base_url: format!("http://127.0.0.1:{closed}/v1"),
+                api_key: API_KEY.into(),
+                manual_models: Vec::new(),
+            }),
+        )
         .await
         .err()
         .ok_or("a closed endpoint must be rejected")?;
     assert_eq!(unreachable.failure.code, "unreachable");
-    assert_eq!(factory.account(), None);
+    assert!(factory.accounts().is_empty());
 
-    // Without a model, the first listed one becomes the default.
+    // Add first API-key provider with an extra manual model ID.
     factory
-        .set_credential(Some(HarnessCredential::ApiKey {
-            base_url: format!("{}/v1", model.url()),
-            api_key: API_KEY.into(),
-            model: None,
-        }))
+        .set_credential(
+            None,
+            Some(HarnessCredential::ApiKey {
+                name: "Primary".into(),
+                preset: Some("custom".into()),
+                protocol: HarnessApiProtocol::OpenaiCompletions,
+                base_url: format!("{}/v1", model.url()),
+                api_key: API_KEY.into(),
+                manual_models: vec!["manual-extra".into()],
+            }),
+        )
         .await?;
-    let account = factory.account().ok_or("signed in")?;
+    let accounts = factory.accounts();
+    assert_eq!(accounts.len(), 1);
+    let account = &accounts[0];
+    let provider_a_id = account.id.clone();
     assert_eq!(account.method, HarnessAccountMethod::ApiKey);
+    assert_eq!(account.name, "Primary");
     assert_eq!(account.label.as_deref(), Some("127.0.0.1"));
+    assert_eq!(account.manual_models, vec!["manual-extra"]);
     let settings = std::fs::read_to_string(home.join("settings.json"))?;
     assert!(!settings.contains(API_KEY), "the key stays out of settings");
-    let settings: serde_json::Value = serde_json::from_str(&settings)?;
-    assert_eq!(settings["models"]["custom"], "fake-model");
-    assert_eq!(
-        settings["providers"]["custom"]["model_metadata"]["fake-model"],
-        json!({"context_window": 200_000, "max_output_tokens": 128_000, "supports_tool_use": true})
-    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -184,9 +202,12 @@ async fn builtin_agent_api_key_session_scenario() -> Result {
             std::fs::metadata(&home)?.permissions().mode() & 0o777,
             0o700
         );
-        for name in ["settings.json", "api-key"] {
-            let mode = std::fs::metadata(home.join(name))?.permissions().mode();
-            assert_eq!(mode & 0o777, 0o600, "{name}");
+        for path in [
+            home.join("settings.json"),
+            home.join("keys").join(&provider_a_id),
+        ] {
+            let mode = std::fs::metadata(&path)?.permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{path:?}");
         }
     }
 
@@ -200,11 +221,37 @@ async fn builtin_agent_api_key_session_scenario() -> Result {
     let models = factory.models(&request(&agent, None).config).await?;
     let listed: Vec<_> = models
         .iter()
-        .map(|m| (m.id.as_str(), m.name.as_str()))
+        .map(|m| {
+            (
+                m.id.as_str(),
+                m.name.as_str(),
+                m.provider_id.as_deref(),
+                m.provider_name.as_deref(),
+            )
+        })
         .collect();
     assert_eq!(
         listed,
-        [("fake-model", "Fake Model"), ("fake-mini", "fake-mini")]
+        [
+            (
+                format!("{provider_a_id}/fake-model").as_str(),
+                "Fake Model",
+                Some(provider_a_id.as_str()),
+                Some("Primary")
+            ),
+            (
+                format!("{provider_a_id}/fake-mini").as_str(),
+                "fake-mini",
+                Some(provider_a_id.as_str()),
+                Some("Primary")
+            ),
+            (
+                format!("{provider_a_id}/manual-extra").as_str(),
+                "manual-extra",
+                Some(provider_a_id.as_str()),
+                Some("Primary")
+            ),
+        ]
     );
     assert!(
         models
@@ -399,12 +446,6 @@ async fn builtin_agent_api_key_session_scenario() -> Result {
     let sent = model.requests().pop().ok_or("model was called")?;
     assert_eq!(sent.body["model"], "fake-mini");
     assert_eq!(sent.body["reasoning_effort"], "xhigh");
-    let settings: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(home.join("settings.json"))?)?;
-    assert_eq!(
-        settings["providers"]["custom"]["model_metadata"]["fake-mini"]["context_window"],
-        200_000
-    );
     session.rebind(thinking).await?;
     session.close().await?;
 
@@ -492,20 +533,51 @@ async fn builtin_agent_api_key_session_scenario() -> Result {
     );
     session.close().await?;
 
-    // Switch Machine connection to a second endpoint (`model_b`, new API key, same model ID)
-    // and resume the exact same persisted session. The resumed session must route exclusively
-    // to `model_b` and never leak `API_KEY_B` to the old `model` endpoint.
+    // Add a second provider (`model_b`, new API key) alongside the first, then update the
+    // first provider in-place to verify multi-provider coexistence, per-provider refresh,
+    // strict credential isolation, and Responses / Anthropic Messages routing.
     let model_a_requests_before_switch = model.requests().len();
     restarted
-        .set_credential(Some(HarnessCredential::ApiKey {
-            base_url: format!("{}/v1", model_b.url()),
-            api_key: API_KEY_B.into(),
-            model: None,
-        }))
+        .set_credential(
+            None,
+            Some(HarnessCredential::ApiKey {
+                name: "Secondary".into(),
+                preset: Some("openai".into()),
+                protocol: HarnessApiProtocol::OpenaiCompletions,
+                base_url: format!("{}/v1", model_b.url()),
+                api_key: API_KEY_B.into(),
+                manual_models: Vec::new(),
+            }),
+        )
         .await?;
-    let session = restarted
-        .resume(request(&agent, Some(native_id.clone())))
+    let accounts = restarted.accounts();
+    assert_eq!(accounts.len(), 2);
+    let provider_b_id = accounts
+        .iter()
+        .find(|a| a.name == "Secondary")
+        .map(|a| a.id.clone())
+        .ok_or("second provider must exist")?;
+
+    // Per-provider model refresh preserves models from both providers.
+    let refreshed = restarted
+        .refresh_models(&request(&agent, None).config, Some(&provider_b_id))
         .await?;
+    assert!(
+        refreshed
+            .iter()
+            .any(|m| m.id == format!("{provider_a_id}/fake-model"))
+            && refreshed
+                .iter()
+                .any(|m| m.id == format!("{provider_b_id}/fake-model")),
+        "{refreshed:?}"
+    );
+
+    // Resume the exact same persisted session targeting `provider_b_id/fake-model`.
+    // It must route exclusively to `model_b` and never leak `API_KEY_B` to `model`.
+    let mut switched_request = request(&agent, Some(native_id.clone()));
+    switched_request.config.model =
+        ModelRef::new(format!("{provider_b_id}/fake-model"), "Fake Model");
+    let session = restarted.resume(switched_request).await?;
     let events = run(
         session.as_ref(),
         session
@@ -546,9 +618,161 @@ async fn builtin_agent_api_key_session_scenario() -> Result {
     );
     session.close().await?;
 
-    // Sign-out removes the credentials.
-    restarted.set_credential(None).await?;
-    assert_eq!(restarted.account(), None);
-    assert!(!home.join("api-key").exists());
+    // Update second provider to OpenAI Responses (keeping saved key) and verify execution.
+    restarted
+        .set_credential(
+            Some(&provider_b_id),
+            Some(HarnessCredential::ApiKey {
+                name: "Secondary Responses".into(),
+                preset: Some("openai".into()),
+                protocol: HarnessApiProtocol::OpenaiResponses,
+                base_url: format!("{}/v1", model_b.url()),
+                api_key: String::new(),
+                manual_models: vec!["resp-custom".into()],
+            }),
+        )
+        .await?;
+    let mut resp_req = request(&agent, None);
+    resp_req.config.model = ModelRef::new(format!("{provider_b_id}/resp-custom"), "resp-custom");
+    let resp_session = restarted.start(resp_req).await?;
+    let resp_events = run(
+        resp_session.as_ref(),
+        resp_session
+            .execute(ExecuteRequest {
+                input: "ping responses".into(),
+            })
+            .await?,
+    )
+    .await?;
+    assert_eq!(
+        final_output(&resp_events),
+        Some("responses-ok"),
+        "{resp_events:?}"
+    );
+    resp_session.close().await?;
+
+    // Add a third provider speaking Anthropic Messages and verify execution with x-api-key.
+    restarted
+        .set_credential(
+            None,
+            Some(HarnessCredential::ApiKey {
+                name: "Claude Relay".into(),
+                preset: Some("claude".into()),
+                protocol: HarnessApiProtocol::AnthropicMessages,
+                base_url: model_b.url().to_owned(),
+                api_key: API_KEY_B.into(),
+                manual_models: vec!["claude-manual".into()],
+            }),
+        )
+        .await?;
+    let provider_c_id = restarted
+        .accounts()
+        .into_iter()
+        .find(|a| a.name == "Claude Relay")
+        .map(|a| a.id)
+        .ok_or("anthropic provider must exist")?;
+    let mut anth_req = request(&agent, None);
+    anth_req.config.model =
+        ModelRef::new(format!("{provider_c_id}/claude-manual"), "claude-manual");
+    let anth_session = restarted.start(anth_req).await?;
+    let anth_events = run(
+        anth_session.as_ref(),
+        anth_session
+            .execute(ExecuteRequest {
+                input: "ping anthropic".into(),
+            })
+            .await?,
+    )
+    .await?;
+    assert_eq!(
+        final_output(&anth_events),
+        Some("anthropic-ok"),
+        "{anth_events:?}"
+    );
+    anth_session.close().await?;
+
+    // Removing one provider leaves the others intact; clearing all signs out completely.
+    restarted.set_credential(Some(&provider_a_id), None).await?;
+    assert_eq!(restarted.accounts().len(), 2);
+    assert!(!home.join("keys").join(&provider_a_id).exists());
+
+    restarted.set_credential(None, None).await?;
+    assert!(restarted.accounts().is_empty());
+    assert!(!home.join("keys").join(&provider_b_id).exists());
+    assert!(!home.join("keys").join(&provider_c_id).exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn builtin_background_exec_wakes_sleep_and_guards_idle() -> Result {
+    let model = fake_model::FakeModel::start(API_KEY)?;
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("machine/.machine/builtin-agent");
+    let agent = root.path().join("agent");
+    std::fs::create_dir_all(&agent)?;
+
+    let factory = BuiltinHarness::new(&home);
+    factory
+        .set_credential(
+            None,
+            Some(HarnessCredential::ApiKey {
+                name: "Primary".into(),
+                preset: Some("custom".into()),
+                protocol: HarnessApiProtocol::OpenaiCompletions,
+                base_url: format!("{}/v1", model.url()),
+                api_key: API_KEY.into(),
+                manual_models: Vec::new(),
+            }),
+        )
+        .await?;
+
+    let session = factory.start(request(&agent, None)).await?;
+
+    // 1. Background `exec_command` completion wakes `sleep` early via shared WakeGate
+    //    and delivers `<shell_event>` into the active turn via BackgroundEventCallback.
+    let started = std::time::Instant::now();
+    let events = run(
+        session.as_ref(),
+        session
+            .execute(ExecuteRequest {
+                input: "BG_SLEEP".into(),
+            })
+            .await?,
+    )
+    .await?;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "sleep(30s) must wake promptly when background exec exits; took {elapsed:?}"
+    );
+    assert_eq!(
+        final_output(&events),
+        Some("bg-shell-event-received"),
+        "background shell exit must reach the turn via steer callback: {events:?}"
+    );
+    assert!(!session.has_active_background_work());
+
+    // 2. A detached background process left running across turns flags the idle gate
+    //    until session close reaps it cleanly.
+    let detach_events = run(
+        session.as_ref(),
+        session
+            .execute(ExecuteRequest {
+                input: "BG_DETACH".into(),
+            })
+            .await?,
+    )
+    .await?;
+    assert_eq!(
+        final_output(&detach_events),
+        Some("bg-detached"),
+        "{detach_events:?}"
+    );
+    assert!(
+        session.has_active_background_work(),
+        "running detached shell must protect idle session from eviction"
+    );
+    session.close().await?;
+    assert!(!session.has_active_background_work());
     Ok(())
 }

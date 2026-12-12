@@ -3,7 +3,7 @@
 
 use super::connection::{publish_inventory, send_frame};
 use super::*;
-use meerkat_harness::HarnessCredential;
+use meerkat_harness::{HarnessApiProtocol, HarnessCredential};
 use meerkat_protocol::link::{SetHarnessCredential, SetHarnessCredentialResult};
 use meerkat_protocol::machine_frame;
 
@@ -15,16 +15,35 @@ pub(super) async fn run(inner: Arc<Inner>, request: SetHarnessCredential) {
                     HarnessCredential::Chatgpt { auth_json }
                 }
                 meerkat_protocol::HarnessCredential::ApiKey {
+                    name,
+                    preset,
+                    protocol,
                     base_url,
                     api_key,
-                    model,
+                    manual_models,
                 } => HarnessCredential::ApiKey {
+                    name,
+                    preset,
+                    protocol: match protocol {
+                        meerkat_protocol::HarnessApiProtocol::OpenaiCompletions => {
+                            HarnessApiProtocol::OpenaiCompletions
+                        }
+                        meerkat_protocol::HarnessApiProtocol::OpenaiResponses => {
+                            HarnessApiProtocol::OpenaiResponses
+                        }
+                        meerkat_protocol::HarnessApiProtocol::AnthropicMessages => {
+                            HarnessApiProtocol::AnthropicMessages
+                        }
+                    },
                     base_url,
                     api_key,
-                    model,
+                    manual_models,
                 },
             });
-            match factory.set_credential(credential).await {
+            match factory
+                .set_credential(request.provider_id.as_deref(), credential)
+                .await
+            {
                 Ok(()) => String::new(),
                 Err(error) => {
                     log::warn!(
@@ -34,7 +53,7 @@ pub(super) async fn run(inner: Arc<Inner>, request: SetHarnessCredential) {
                         error.failure.code
                     );
                     match error.failure.code.as_str() {
-                        "invalid_key" | "unreachable" => error.failure.code,
+                        "invalid_key" | "unreachable" | "no_models" => error.failure.code,
                         _ => "account_not_saved".into(),
                     }
                 }
@@ -42,9 +61,12 @@ pub(super) async fn run(inner: Arc<Inner>, request: SetHarnessCredential) {
         }
         _ => "harness_unavailable".into(),
     };
-    // Inventory first, so the Runtime already shows the new state when it
-    // receives the acknowledgement.
+    // Clear stale cached models and publish inventory first, so the Runtime
+    // already reflects the new provider state when it receives the ack.
     if error.is_empty() {
+        if let Some(config) = inner.defaults.get(&request.harness_id) {
+            inner.cli_versions.clear_models(config);
+        }
         publish_inventory(&inner).await;
     }
     send_frame(

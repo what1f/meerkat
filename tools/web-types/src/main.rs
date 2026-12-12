@@ -79,6 +79,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         BuiltinAgentSignOutResponse,
         HarnessAccount,
         HarnessAccountMethod,
+        HarnessAccountStatus,
+        HarnessApiProtocol,
         HarnessAvailability,
         HarnessCatalog,
         HarnessCatalogItem,

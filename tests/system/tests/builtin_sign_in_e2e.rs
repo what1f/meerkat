@@ -111,20 +111,21 @@ async fn builtin_agent_api_key_sign_in_and_sign_out() -> Result<()> {
 
         let initial = http.builtin(machine).await?;
         assert_eq!(initial["display_name"], "Meerkat");
-        assert_eq!(initial["account"], Value::Null);
+        assert_eq!(initial["accounts"], json!([]));
 
         // A rejected key fails with a stable reason and saves nothing.
         let wrong = http
             .call(
                 "builtin_agent_sign_in",
                 json!({"workspace":null,"machine_id":machine,"method":"api_key",
+                    "name":"Primary","protocol":"openai-completions",
                     "base_url":base_url,"api_key":"sk-wrong"}),
             )
             .await?;
         assert_eq!(wrong["authorize_url"], Value::Null);
         let status = http.status(&wrong["sign_in_id"]).await?;
         assert_eq!(status, json!({"state":"failed","reason":"invalid_key"}));
-        assert_eq!(http.builtin(machine).await?["account"], Value::Null);
+        assert_eq!(http.builtin(machine).await?["accounts"], json!([]));
 
         // An unreachable endpoint has its own reason.
         let closed = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
@@ -132,37 +133,42 @@ async fn builtin_agent_api_key_sign_in_and_sign_out() -> Result<()> {
             .call(
                 "builtin_agent_sign_in",
                 json!({"workspace":null,"machine_id":machine,"method":"api_key",
+                    "name":"Primary","protocol":"openai-completions",
                     "base_url":format!("http://127.0.0.1:{closed}/v1"),"api_key":KEY}),
             )
             .await?;
         let status = http.status(&offline["sign_in_id"]).await?;
         assert_eq!(status, json!({"state":"failed","reason":"unreachable"}));
 
-        // A good key signs in; the first listed model becomes the default.
+        // Add first provider with a manual model ID.
         let signed = http
             .call(
                 "builtin_agent_sign_in",
                 json!({"workspace":null,"machine_id":machine,"method":"api_key",
-                    "base_url":base_url,"api_key":KEY}),
+                    "name":"Primary","preset":"deepseek","protocol":"openai-completions",
+                    "base_url":base_url,"api_key":KEY,"manual_models":["custom-manual"]}),
             )
             .await?;
         assert_eq!(signed["authorize_url"], Value::Null);
         let status = http.status(&signed["sign_in_id"]).await?;
         assert_eq!(status, json!({"state":"succeeded","reason":null}));
         let builtin = http.builtin(machine).await?;
-        assert_eq!(
-            builtin["account"],
-            json!({"method":"api_key","label":"127.0.0.1"})
-        );
+        let accounts = builtin["accounts"].as_array().ok_or("accounts array")?;
+        assert_eq!(accounts.len(), 1);
+        let provider_a = accounts[0]["id"].as_str().ok_or("provider id")?.to_owned();
+        assert_eq!(accounts[0]["method"], "api_key");
+        assert_eq!(accounts[0]["name"], "Primary");
+        assert_eq!(accounts[0]["label"], "127.0.0.1");
+        assert_eq!(accounts[0]["protocol"], "openai-completions");
+        assert_eq!(accounts[0]["manual_models"], json!(["custom-manual"]));
         let settings = std::fs::read_to_string(home.join("settings.json"))?;
         assert!(!settings.contains(KEY), "the key stays out of settings");
-        let settings: Value = serde_json::from_str(&settings)?;
-        assert_eq!(settings["provider"], "custom");
-        assert_eq!(settings["models"]["custom"], "first-model");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(home.join("api-key"))?.permissions().mode();
+            let mode = std::fs::metadata(home.join("keys").join(&provider_a))?
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
         let runtime_files = walk(rig.runtime_home())?;
@@ -171,24 +177,67 @@ async fn builtin_agent_api_key_sign_in_and_sign_out() -> Result<()> {
             "the Runtime keeps no copy of the key"
         );
 
-        // The picker reads the connection's own model list.
+        // Add a second provider (Responses protocol) alongside the first.
+        let signed_b = http
+            .call(
+                "builtin_agent_sign_in",
+                json!({"workspace":null,"machine_id":machine,"method":"api_key",
+                    "name":"Second","preset":"openai","protocol":"openai-responses",
+                    "base_url":base_url,"api_key":KEY}),
+            )
+            .await?;
+        assert_eq!(
+            http.status(&signed_b["sign_in_id"]).await?,
+            json!({"state":"succeeded","reason":null})
+        );
+        let accounts = http.builtin(machine).await?["accounts"]
+            .as_array()
+            .cloned()
+            .ok_or("accounts array")?;
+        assert_eq!(accounts.len(), 2);
+        let provider_b = accounts
+            .iter()
+            .find(|a| a["name"] == "Second")
+            .and_then(|a| a["id"].as_str())
+            .ok_or("second provider id")?
+            .to_owned();
+
+        // The picker reads aggregated models with provider attribution and per-provider refresh.
         let models = http
             .call(
                 "get_model_catalog",
-                json!({"request_id":"models","workspace":null,"machine_id":machine,"harness_id":"builtin"}),
+                json!({"request_id":"models","workspace":null,"machine_id":machine,"harness_id":"builtin","provider_id":provider_b}),
             )
             .await?;
         let text = models.to_string();
-        assert!(text.contains("first-model") && text.contains("second-model"), "{text}");
+        assert!(
+            text.contains(&format!("{provider_a}/first-model"))
+                && text.contains(&format!("{provider_a}/custom-manual"))
+                && text.contains(&format!("{provider_b}/second-model")),
+            "{text}"
+        );
 
-        // Sign-out removes the credentials.
+        // Removing one provider keeps the other; signing out without provider_id clears all.
+        http.call(
+            "builtin_agent_sign_out",
+            json!({"workspace":null,"machine_id":machine,"provider_id":provider_a}),
+        )
+        .await?;
+        assert_eq!(
+            http.builtin(machine).await?["accounts"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
+        assert!(!home.join("keys").join(&provider_a).exists());
+
         http.call(
             "builtin_agent_sign_out",
             json!({"workspace":null,"machine_id":machine}),
         )
         .await?;
-        assert_eq!(http.builtin(machine).await?["account"], Value::Null);
-        assert!(!home.join("api-key").exists());
+        assert_eq!(http.builtin(machine).await?["accounts"], json!([]));
+        assert!(!home.join("keys").join(&provider_b).exists());
 
         // Unknown sign-ins read as expired.
         let unknown = json!({"sign_in_id":"signin_unknown"});

@@ -35,5 +35,8 @@ export * from './Message';
 export * from './QrCode';
 export * from './SearchField';
 export * from './OptionColumn';
+export * from './ChoiceGrid';
+export * from './ActionList';
+export * from './TagInput';
 export * from './ThemeThumb';
 export * from './pickFile';

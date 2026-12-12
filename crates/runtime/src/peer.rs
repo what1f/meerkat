@@ -794,7 +794,7 @@ impl RuntimePeer for RuntimePeerAdapter {
         self.running_machine(&request.machine_id).await?;
         self.application
             .machine_broker()
-            .set_harness_credential(&request.machine_id, "builtin", None)
+            .set_harness_credential(&request.machine_id, "builtin", request.provider_id, None)
             .await
             .map_err(|reason| match reason {
                 "machine_offline" => Status::unavailable("Machine is offline"),

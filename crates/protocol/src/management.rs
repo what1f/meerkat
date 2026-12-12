@@ -424,7 +424,7 @@ pub struct HarnessInfo {
     #[serde(default)]
     pub default_launch_arguments: Vec<String>,
     #[serde(default)]
-    pub account: Option<HarnessAccount>,
+    pub accounts: Vec<HarnessAccount>,
 }
 impl TryFrom<crate::link::HarnessInfo> for HarnessInfo {
     type Error = crate::Status;
@@ -440,7 +440,7 @@ impl TryFrom<crate::link::HarnessInfo> for HarnessInfo {
             capabilities: value.capabilities,
             default_environment_variables: value.default_environment_variables,
             default_launch_arguments: value.default_launch_arguments,
-            account: value.account,
+            accounts: value.accounts,
         })
     }
 }
@@ -525,7 +525,9 @@ pub struct ManagementSubscription {
 
 pub use crate::link::ModelCatalog;
 
-pub use crate::link::{HarnessAccount, HarnessAccountMethod};
+pub use crate::link::{
+    HarnessAccount, HarnessAccountMethod, HarnessAccountStatus, HarnessApiProtocol,
+};
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -534,12 +536,11 @@ pub enum BuiltinAgentSignInMethod {
     /// Browser sign-in with a ChatGPT account, run next to the Runtime.
     #[default]
     Chatgpt,
-    /// An OpenAI-compatible Chat Completions endpoint.
+    /// An API-key provider speaking Chat Completions, Responses, or Anthropic Messages.
     ApiKey,
 }
 
-/// Sign the Built-in Agent on one Machine in. `api_key` needs `base_url` and
-/// `api_key`; `model` defaults to the first model the endpoint lists.
+/// Add or update a Built-in Agent provider on one Machine.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BuiltinAgentSignInRequest {
@@ -548,13 +549,25 @@ pub struct BuiltinAgentSignInRequest {
     pub method: BuiltinAgentSignInMethod,
     #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional))]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub preset: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub protocol: Option<HarnessApiProtocol>,
+    #[serde(default)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub base_url: Option<String>,
     #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub api_key: Option<String>,
     #[serde(default)]
     #[cfg_attr(feature = "typescript", ts(optional))]
-    pub model: Option<String>,
+    pub manual_models: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for BuiltinAgentSignInRequest {
@@ -563,8 +576,10 @@ impl std::fmt::Debug for BuiltinAgentSignInRequest {
             .debug_struct("BuiltinAgentSignInRequest")
             .field("machine_id", &self.machine_id)
             .field("method", &self.method)
+            .field("provider_id", &self.provider_id)
+            .field("name", &self.name)
+            .field("protocol", &self.protocol)
             .field("base_url", &self.base_url)
-            .field("model", &self.model)
             .finish_non_exhaustive()
     }
 }
@@ -609,6 +624,9 @@ pub struct BuiltinAgentSignInStatus {
 pub struct BuiltinAgentSignOutRequest {
     pub workspace: Option<WorkspaceRef>,
     pub machine_id: String,
+    #[serde(default)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub provider_id: Option<String>,
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -624,6 +642,9 @@ pub struct ModelCatalogRequest {
     pub workspace: Option<WorkspaceRef>,
     pub machine_id: String,
     pub harness_id: String,
+    #[serde(default)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub provider_id: Option<String>,
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]

@@ -1505,6 +1505,7 @@ impl ManagementClient for RuntimeManagementClient {
                 workspace: w.map(wref),
                 machine_id: c.into(),
                 harness_id: h.into(),
+                provider_id: None,
             })
             .await
             .map_err(map_status)?

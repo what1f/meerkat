@@ -25,7 +25,6 @@ export function useBuiltinSignIn(onSignedIn?: () => void) {
         setId(null);
         void client.invalidateQueries({ queryKey: keys.machines });
         void client.invalidateQueries({ queryKey: keys.catalogs });
-        // The account decides which models there are.
         void client.invalidateQueries({ queryKey: ['models'] });
         onSignedIn?.();
       }
@@ -54,9 +53,48 @@ export function useBuiltinSignIn(onSignedIn?: () => void) {
 export function useBuiltinSignOut() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (machine_id: string) =>
-      call('builtin_agent_sign_out', { workspace: null, machine_id }),
+    mutationFn: ({ machine_id, provider_id }: { machine_id: string; provider_id?: string }) =>
+      call('builtin_agent_sign_out', { workspace: null, machine_id, provider_id }),
     onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: keys.machines });
+      await client.invalidateQueries({ queryKey: ['models'] });
+    },
+  });
+}
+
+export function useRefreshBuiltinModels() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      machine_id,
+      harness_id = 'builtin',
+      provider_id,
+    }: {
+      machine_id: string;
+      harness_id?: string;
+      provider_id?: string;
+    }) =>
+      call('get_model_catalog', {
+        request_id: 'refresh-models',
+        workspace: null,
+        machine_id,
+        harness_id,
+        provider_id,
+      }),
+    onSuccess: async (catalog, variables) => {
+      client.setQueriesData<DTO.ModelCatalog>(
+        {
+          predicate: (query) => {
+            const [tag, params] = query.queryKey as [string, DTO.ModelCatalogRequest | undefined];
+            return (
+              tag === 'models' &&
+              params?.machine_id === variables.machine_id &&
+              params?.harness_id === (variables.harness_id ?? 'builtin')
+            );
+          },
+        },
+        catalog,
+      );
       await client.invalidateQueries({ queryKey: keys.machines });
     },
   });

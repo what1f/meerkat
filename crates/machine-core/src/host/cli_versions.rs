@@ -128,6 +128,15 @@ impl CliVersions {
         self.save(&entries);
     }
 
+    pub fn clear_models(&self, config: &HarnessConfig) {
+        let mut entries = self.entries.lock().unwrap();
+        if let Some(entry) = entries.get_mut(&key(config))
+            && entry.models.take().is_some()
+        {
+            self.save(&entries);
+        }
+    }
+
     /// Probe a CLI and record its version.
     pub async fn probe(
         &self,

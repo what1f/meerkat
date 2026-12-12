@@ -1,197 +1,197 @@
 import { useState } from 'react';
 import type * as DTO from '../../lib/api/generated';
-import {
-  BrandMark,
-  Button,
-  Dialog,
-  FormField,
-  Icon,
-  LinkButton,
-  Select,
-  Spinner,
-  TextInput,
-} from '../../design';
+import { Button, Dialog, Icon, IconButton, LinkButton } from '../../design';
 import { useLanguage, useT, type MessageKey } from '../../lib/i18n';
-import { useBuiltinSignIn, useBuiltinSignOut } from '../../lib/queries/builtinAgent';
-import { builtinAccount } from './account';
-import { providers, regionOf } from './providers';
-import { AccountLine } from './AccountLine';
+import {
+  useBuiltinSignIn,
+  useBuiltinSignOut,
+  useRefreshBuiltinModels,
+} from '../../lib/queries/builtinAgent';
+import { builtinAccounts } from './account';
+import {
+  blankForm,
+  buildSignInRequest,
+  formFromAccount,
+  isFormReady,
+  signInReasons,
+  type ProviderFormState,
+} from './formState';
+import { ProviderForm } from './ProviderForm';
+import { ProviderList } from './ProviderList';
 import css from './BuiltinSignIn.module.css';
 
-const reasons: Record<string, MessageKey> = {
-  invalid_key: 'builtinAgent.invalidKey',
-  unreachable: 'builtinAgent.unreachable',
-};
-
-// Signs this Computer's Built-in Agent in. Every member on the Computer shares the account.
 export function BuiltinSignInDialog({
   machine,
   open,
+  initialProviderId,
   onClose,
   onSignedIn,
 }: {
   machine: DTO.MachineCatalogItem;
   open: boolean;
+  initialProviderId?: string | null;
   onClose: () => void;
   onSignedIn?: () => void;
 }) {
   const t = useT();
   const language = useLanguage();
-  const account = builtinAccount(machine);
-  const [switching, setSwitching] = useState(false);
-  const [choice, setChoice] = useState('chatgpt');
-  const [key, setKey] = useState('');
-  const [url, setUrl] = useState('');
-  const reset = () => {
-    setSwitching(false);
-    setKey('');
-  };
+  const accounts = builtinAccounts(machine);
+  const hasChatgpt = accounts.some((a) => a.method === 'chatgpt');
+  const initialEdit = initialProviderId
+    ? (accounts.find((a) => a.id === initialProviderId) ?? null)
+    : null;
+  const [view, setView] = useState<'list' | 'form'>(
+    initialEdit || accounts.length === 0 ? 'form' : 'list',
+  );
+  const [editing, setEditing] = useState<DTO.HarnessAccount | null>(initialEdit);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [form, setForm] = useState<ProviderFormState>(() =>
+    initialEdit
+      ? formFromAccount(initialEdit, language)
+      : blankForm(hasChatgpt ? 'deepseek' : 'chatgpt', language),
+  );
+  const signOut = useBuiltinSignOut();
+  const refresh = useRefreshBuiltinModels();
   const signIn = useBuiltinSignIn(() => {
     onSignedIn?.();
-    reset();
-    onClose();
+    setEditing(null);
+    setView('list');
   });
+
   const close = () => {
     signIn.cancel();
-    reset();
     onClose();
   };
-  const signOut = useBuiltinSignOut();
-  const provider = providers.find((p) => p.id === choice);
-  const browser = choice === 'chatgpt';
-  const ready = browser || (key.trim() !== '' && (choice !== 'custom' || url.trim() !== ''));
-  const reason = signIn.failed ? t(reasons[signIn.reason ?? ''] ?? 'builtinAgent.failed') : null;
-  const submit = () =>
-    signIn.start(
-      browser
-        ? { workspace: null, machine_id: machine.machine_id, method: 'chatgpt' }
-        : {
-            workspace: null,
-            machine_id: machine.machine_id,
-            method: 'api_key',
-            base_url: provider ? regionOf(provider, language).base_url : url.trim(),
-            api_key: key.trim(),
-          },
+  const openAdd = () => {
+    signIn.cancel();
+    setEditing(null);
+    setConfirming(null);
+    setForm(blankForm(hasChatgpt ? 'deepseek' : 'chatgpt', language));
+    setView('form');
+  };
+  const openEdit = (account: DTO.HarnessAccount) => {
+    signIn.cancel();
+    setEditing(account);
+    setConfirming(null);
+    setForm(formFromAccount(account, language));
+    setView('form');
+  };
+  const remove = (provider_id: string) =>
+    signOut.mutate(
+      { machine_id: machine.machine_id, provider_id },
+      {
+        onSuccess: () => {
+          setConfirming(null);
+          if (accounts.length <= 1) close();
+          else setView('list');
+        },
+      },
     );
-  const showAccount = !!account && !switching;
+
+  const browser = form.choice === 'chatgpt';
+  const ready = isFormReady(form, editing !== null);
+  const reason = signIn.failed
+    ? t(signInReasons[signIn.reason ?? ''] ?? 'builtinAgent.failed')
+    : null;
+  const submit = () =>
+    signIn.start(buildSignInRequest(machine.machine_id, form, editing, language));
+  const canGoBack = view === 'form' && accounts.length > 0;
+  const title =
+    view === 'list'
+      ? t('builtinAgent.manageTitle').replace('{machine}', machine.display_name)
+      : editing
+        ? t('builtinAgent.editTitle').replace('{name}', editing.name)
+        : t('builtinAgent.addTitle');
+  const submitLabel: MessageKey = browser
+    ? editing
+      ? 'builtinAgent.reSignIn'
+      : 'builtinAgent.openBrowser'
+    : editing
+      ? 'builtinAgent.save'
+      : 'builtinAgent.connect';
+
+  const footer =
+    view === 'list' ? (
+      <div className={css.split}>
+        <Button variant="primary" leading={<Icon name="plus" size={15} />} onClick={openAdd}>
+          {t('builtinAgent.addService')}
+        </Button>
+        <Button variant="quiet" onClick={close}>
+          {t('builtinAgent.done')}
+        </Button>
+      </div>
+    ) : (
+      <div className={css.split}>
+        {editing ? (
+          <LinkButton onClick={() => remove(editing.id)}>{t('builtinAgent.remove')}</LinkButton>
+        ) : (
+          <span />
+        )}
+        <div className={css.foot}>
+          <Button variant="quiet" onClick={canGoBack ? () => setView('list') : close}>
+            {t('builtinAgent.cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!ready}
+            loading={signIn.waiting}
+            leading={browser ? <Icon name="out" size={15} /> : undefined}
+            onClick={submit}
+          >
+            {t(submitLabel)}
+          </Button>
+        </div>
+      </div>
+    );
+
   return (
     <Dialog
       open={open}
       onClose={close}
-      title={t('builtinAgent.dialogTitle').replace('{machine}', machine.display_name)}
-      footer={
-        showAccount ? (
-          <div className={css.split}>
-            <LinkButton onClick={() => signOut.mutate(machine.machine_id, { onSuccess: close })}>
-              {t('builtinAgent.signOut')}
-            </LinkButton>
-            <Button onClick={() => setSwitching(true)}>{t('builtinAgent.switch')}</Button>
-          </div>
-        ) : (
-          <div className={css.foot}>
-            <span />
-            <Button variant="quiet" onClick={close}>
-              {t('builtinAgent.cancel')}
-            </Button>
-            <Button
-              variant="primary"
-              disabled={!ready}
-              loading={signIn.waiting}
-              leading={browser ? <Icon name="out" size={16} /> : undefined}
-              onClick={submit}
-            >
-              {t(browser ? 'builtinAgent.openBrowser' : 'builtinAgent.connect')}
-            </Button>
-          </div>
-        )
+      title={title}
+      size="md"
+      leading={
+        canGoBack ? (
+          <IconButton
+            icon="chevl"
+            size="xs"
+            label={t('builtinAgent.back')}
+            onClick={() => {
+              signIn.cancel();
+              setView('list');
+            }}
+          />
+        ) : undefined
       }
+      footer={footer}
     >
-      {showAccount ? (
-        <FormField label={t('builtinAgent.account')}>
-          <AccountLine account={account} />
-        </FormField>
+      {view === 'list' ? (
+        <ProviderList
+          accounts={accounts}
+          confirming={confirming}
+          refreshingId={refresh.isPending ? (refresh.variables?.provider_id ?? null) : null}
+          onEdit={openEdit}
+          onRefresh={(provider_id) =>
+            refresh.mutate({ machine_id: machine.machine_id, provider_id })
+          }
+          onConfirm={setConfirming}
+          onRemove={remove}
+        />
       ) : (
-        <div className={css.form}>
-          <FormField label={t('builtinAgent.service')}>
-            <Select
-              variant="boxed"
-              value={choice}
-              onChange={(next) => {
-                signIn.cancel();
-                setChoice(next);
-                setKey('');
-              }}
-              options={[
-                {
-                  value: 'chatgpt',
-                  label: t('builtinAgent.chatgpt'),
-                  leading: <BrandMark brand="openai" size={16} />,
-                },
-                ...providers.map((p) => ({
-                  value: p.id,
-                  label: p.name[language],
-                  leading: <BrandMark brand={p.mark} size={16} />,
-                })),
-                {
-                  value: 'custom',
-                  label: t('builtinAgent.other'),
-                  leading: <Icon name="more" size={16} />,
-                },
-              ]}
-            />
-          </FormField>
-          {choice === 'custom' && (
-            <FormField label={t('builtinAgent.baseUrl')}>
-              <TextInput
-                size="sm"
-                mono
-                value={url}
-                onChange={setUrl}
-                placeholder="https://"
-                aria-label={t('builtinAgent.baseUrl')}
-              />
-            </FormField>
-          )}
-          {browser ? (
-            (signIn.waiting || reason) && (
-              <FormField label="" error={reason}>
-                {signIn.waiting && (
-                  <div className={css.line}>
-                    <Spinner />
-                    <span>{t('builtinAgent.waiting')}</span>
-                  </div>
-                )}
-              </FormField>
-            )
-          ) : (
-            <FormField
-              label={t('builtinAgent.key')}
-              error={reason}
-              aside={
-                provider && (
-                  <a href={regionOf(provider, language).key_url} target="_blank" rel="noreferrer">
-                    {t('builtinAgent.getKey')}
-                    <Icon name="out" size={12} />
-                  </a>
-                )
-              }
-            >
-              <TextInput
-                size="sm"
-                mono
-                secret
-                value={key}
-                onChange={setKey}
-                invalid={!!reason}
-                placeholder={t('builtinAgent.pasteKey')}
-                aria-label={t('builtinAgent.key')}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && ready) submit();
-                }}
-              />
-            </FormField>
-          )}
-        </div>
+        <ProviderForm
+          form={form}
+          editing={editing}
+          hasChatgpt={hasChatgpt}
+          waiting={signIn.waiting}
+          reason={reason}
+          canSubmit={ready}
+          onChoice={(next) => {
+            signIn.cancel();
+            setForm(blankForm(next, language));
+          }}
+          onPatch={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
+          onSubmit={submit}
+        />
       )}
     </Dialog>
   );

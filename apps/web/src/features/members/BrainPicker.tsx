@@ -20,7 +20,7 @@ export function BrainPicker({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const [signing, setSigning] = useState(false);
+  const [signing, setSigning] = useState<{ open: boolean; providerId?: string }>({ open: false });
   const { draft } = m;
   const machine = m.machine;
   const { harness, levels, level } = brainLevels(m);
@@ -54,17 +54,18 @@ export function BrainPicker({
         <BrainColumns
           m={m}
           place={place}
-          onSignIn={() => {
+          onSignIn={(providerId) => {
             setOpen(false);
-            setSigning(true);
+            setSigning({ open: true, providerId });
           }}
         />
       </Popover>
-      {machine && signing && (
+      {machine && signing.open && (
         <BuiltinSignInDialog
           machine={machine}
-          open={signing}
-          onClose={() => setSigning(false)}
+          open={signing.open}
+          initialProviderId={signing.providerId}
+          onClose={() => setSigning({ open: false })}
           onSignedIn={() => m.set({ model: '', thinking_level: '' })}
         />
       )}

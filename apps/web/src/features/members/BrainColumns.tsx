@@ -1,19 +1,14 @@
 import { useState } from 'react';
-import {
-  BrandMark,
-  Icon,
-  LinkButton,
-  modelBrand,
-  OptionColumn,
-  SearchField,
-  Spinner,
-  StatusDot,
-  type Status,
-} from '../../design';
+import { BrandMark, OptionColumn, SearchField, StatusDot, type Status } from '../../design';
 import { Lever } from '../../scene';
 import { useT } from '../../lib/i18n';
-import { harnessName, levelLabel, named, sourceOf } from './labels';
+import { builtinAccounts } from '../builtin-agent';
+import { harnessName, levelLabel } from './labels';
 import type { MemberDraftState } from './MemberConsole';
+import { isBrand } from './MemberCard';
+import { defaultLevel, needsSignIn } from './harnessDraft';
+import { ModelColumn } from './ModelColumn';
+import css from './MemberBench.module.css';
 
 export type BrainDraft = Pick<
   MemberDraftState,
@@ -26,9 +21,6 @@ export type BrainDraft = Pick<
   | 'modelsLoading'
   | 'retryModels'
 >;
-import { isBrand } from './MemberCard';
-import { defaultLevel, needsSignIn } from './harnessDraft';
-import css from './MemberBench.module.css';
 
 export const brainLevels = (m: BrainDraft) => {
   const { draft } = m;
@@ -49,21 +41,20 @@ export function BrainColumns({
 }: {
   m: BrainDraft;
   place?: Status;
-  onSignIn: () => void;
+  onSignIn: (providerId?: string) => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState('');
   const { draft, machine } = m;
-  // An offline Machine reports no AI; the workspace catalog stands in for it.
   const onMachine = machine?.harnesses.length ? machine.harnesses : m.harnesses;
   const { levels, level } = brainLevels(m);
   const signedOut = needsSignIn(machine, draft.harness_id);
   const thinks = !signedOut && levels.length > 0;
+  const needle = query.trim().toLowerCase();
   const shown = m.models.filter((x) =>
-    `${x.model_id} ${x.display_name}`.toLowerCase().includes(query.trim().toLowerCase()),
+    `${x.model_id} ${x.display_name} ${x.provider_name ?? ''}`.toLowerCase().includes(needle),
   );
   const online = (state: string) => state === 'running';
-  // The selected place shows what the screen shows; the others show their own state.
   const dot = (x: { machine_id: string; observed_state: string }): Status =>
     x.machine_id === draft.machine_id && place
       ? place
@@ -74,8 +65,6 @@ export function BrainColumns({
           : x.observed_state === 'starting'
             ? 'busy'
             : 'idle';
-  const twins = (x: { model_id: string; display_name: string }) =>
-    m.models.filter((y) => named(y) === named(x)).length > 1;
   const pickModel = (id: string, supported: string[]) =>
     m.set({
       model: id,
@@ -83,6 +72,16 @@ export function BrainColumns({
         ? draft.thinking_level
         : defaultLevel(supported),
     });
+
+  const qualifyCustomModel = (raw: string) => {
+    if (draft.harness_id !== 'builtin') return raw;
+    const accounts = builtinAccounts(machine);
+    if (accounts.some((a) => raw.startsWith(`${a.id}/`))) return raw;
+    const active = m.models.find((x) => x.model_id === draft.model)?.provider_id;
+    const target = active ?? accounts.find((a) => a.status !== 'error')?.id ?? accounts[0]?.id;
+    return target ? `${target}/${raw}` : raw;
+  };
+
   return (
     <div className={css.brain} data-place={!!place || undefined}>
       <SearchField
@@ -94,7 +93,7 @@ export function BrainColumns({
           if (signedOut) return;
           const custom = v.trim();
           if (!custom) return;
-          pickModel(custom, levels);
+          pickModel(qualifyCustomModel(custom), levels);
           setQuery('');
         }}
       />
@@ -130,48 +129,19 @@ export function BrainColumns({
             </OptionColumn.Item>
           ))}
         </OptionColumn>
-        <OptionColumn
-          title={t('members.model')}
-          empty={
-            !signedOut && shown.length === 0 ? (
-              m.modelsLoading ? (
-                <Spinner size="sm" />
-              ) : m.models.length > 0 ? (
-                <span>{t('members.noMatchingModel')}</span>
-              ) : (
-                <>
-                  <span>{t('members.noModels')}</span>
-                  {online(machine?.observed_state ?? '') && (
-                    <LinkButton onClick={m.retryModels}>{t('members.retry')}</LinkButton>
-                  )}
-                </>
-              )
-            ) : undefined
-          }
-        >
-          {signedOut ? (
-            <OptionColumn.Item leading={<Icon name="plus" size={16} />} onSelect={onSignIn}>
-              {t('builtinAgent.connectModel')}
-            </OptionColumn.Item>
-          ) : (
-            shown.map((x) => {
-              const brand = modelBrand(x.model_id, x.display_name);
-              return (
-                <OptionColumn.Item
-                  key={x.model_id}
-                  mono={!x.display_name}
-                  leading={brand ? <BrandMark brand={brand} size={16} /> : null}
-                  selected={x.model_id === draft.model}
-                  dimmed={!x.available}
-                  hint={twins(x) ? sourceOf(x.model_id) : undefined}
-                  onSelect={() => pickModel(x.model_id, x.supported_thinking_levels)}
-                >
-                  {named(x)}
-                </OptionColumn.Item>
-              );
-            })
-          )}
-        </OptionColumn>
+        <ModelColumn
+          machine={machine}
+          harnessId={draft.harness_id}
+          selectedModel={draft.model}
+          models={m.models}
+          shown={shown}
+          query={query}
+          loading={m.modelsLoading}
+          signedOut={signedOut}
+          onPick={pickModel}
+          onRetry={m.retryModels}
+          onSignIn={onSignIn}
+        />
         {thinks && (
           <OptionColumn
             title={t('members.thinking')}

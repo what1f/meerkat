@@ -1,6 +1,7 @@
 .root {
   --h: var(--h-md);
 
+  position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -35,4 +36,31 @@
 
 .root[data-size='sm'] {
   --h: var(--h-sm);
+}
+
+.root[data-size='xs'] {
+  --h: 22px;
+
+  border-radius: var(--r-sm);
+}
+
+.root[data-spinning] > svg {
+  animation: icon-spin 0.7s linear infinite;
+}
+
+.root[data-alert]::after {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  content: '';
+  background: var(--err);
+  border-radius: var(--r-full);
+}
+
+@keyframes icon-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }

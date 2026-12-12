@@ -86,12 +86,20 @@ impl BuiltinSignIns {
         match request.method {
             BuiltinAgentSignInMethod::ApiKey => {
                 let credential = HarnessCredential::ApiKey {
+                    name: request.name.unwrap_or_default(),
+                    preset: request.preset,
+                    protocol: request.protocol.unwrap_or_default(),
                     base_url: request.base_url.unwrap_or_default(),
                     api_key: request.api_key.unwrap_or_default(),
-                    model: request.model.filter(|model| !model.trim().is_empty()),
+                    manual_models: request.manual_models.unwrap_or_default(),
                 };
                 let status = match broker
-                    .set_harness_credential(&request.machine_id, HARNESS_ID, Some(credential))
+                    .set_harness_credential(
+                        &request.machine_id,
+                        HARNESS_ID,
+                        request.provider_id,
+                        Some(credential),
+                    )
                     .await
                 {
                     Ok(()) => finished(BuiltinAgentSignInState::Succeeded, None),
@@ -169,6 +177,7 @@ impl BuiltinSignIns {
                                     .set_harness_credential(
                                         &machine_id,
                                         HARNESS_ID,
+                                        None,
                                         Some(HarnessCredential::Chatgpt { auth_json }),
                                     )
                                     .await

@@ -48,6 +48,8 @@ export type { GetProviderOnboardingRequest } from './GetProviderOnboardingReques
 export type { GetWorkspaceRequest } from './GetWorkspaceRequest';
 export type { HarnessAccount } from './HarnessAccount';
 export type { HarnessAccountMethod } from './HarnessAccountMethod';
+export type { HarnessAccountStatus } from './HarnessAccountStatus';
+export type { HarnessApiProtocol } from './HarnessApiProtocol';
 export type { HarnessAvailability } from './HarnessAvailability';
 export type { HarnessCatalog } from './HarnessCatalog';
 export type { HarnessCatalogItem } from './HarnessCatalogItem';

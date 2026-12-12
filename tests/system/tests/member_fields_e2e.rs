@@ -416,7 +416,12 @@ async fn a4a_4_model_catalog_is_machine_scoped_and_plain_model_runs_without_thin
         let initial = http.post("get_machine_catalog",json!({"request_id":"initial","workspace":null})).await?;
         let local_id = initial["machines"][0]["machine_id"].as_str().ok_or("missing machine")?;
         let remote = rig.add_machine_with_models(Some(vec![meerkat_harness::NativeModel {
-            id: "remote-only".into(), name: "Remote".into(), description: String::new(), thinking_levels: vec!["max".into()],
+            id: "remote-only".into(),
+            name: "Remote".into(),
+            description: String::new(),
+            thinking_levels: vec!["max".into()],
+            provider_id: None,
+            provider_name: None,
         }])).await?;
         let team = rig.workspace("team").await?;
         let agent = team.agent("bruce").machine(local_id).harness(Script::reply("done")).create().await?;

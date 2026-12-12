@@ -653,8 +653,13 @@ impl<P: RuntimePeer> ValidatedRuntimeService<P> {
         }
         require_text(&input.machine_id, "machine_id")?;
         if input.method == BuiltinAgentSignInMethod::ApiKey {
-            for (value, field) in [(&input.base_url, "base_url"), (&input.api_key, "api_key")] {
-                require_text(value.as_deref().unwrap_or(""), field)?;
+            require_text(input.base_url.as_deref().unwrap_or(""), "base_url")?;
+            let updating = input
+                .provider_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty());
+            if !updating {
+                require_text(input.api_key.as_deref().unwrap_or(""), "api_key")?;
             }
             let base_url = input.base_url.as_deref().unwrap_or("");
             if !(base_url.starts_with("https://") || base_url.starts_with("http://"))

@@ -1,0 +1,98 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  border: var(--hairline);
+  border-radius: var(--r-lg);
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 50px;
+  padding: 0 12px 0 0;
+  transition: background-color var(--d-fast) var(--ease);
+}
+
+.row + .row {
+  border-top: var(--hairline);
+}
+
+.row:hover {
+  background: var(--hover);
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 9px 0 9px 12px;
+  color: var(--ink);
+  text-align: left;
+  background: var(--clear);
+  border-style: none;
+}
+
+.main:focus-visible {
+  outline-style: none;
+  box-shadow: var(--ring-focus);
+}
+
+.leading {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--t-body);
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: var(--t-caption);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.tail {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+}
+
+.actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  opacity: 0;
+  transition: opacity var(--d-fast) var(--ease);
+}
+
+.row:hover .actions,
+.row:focus-within .actions,
+.row[data-active] .actions {
+  opacity: 1;
+}

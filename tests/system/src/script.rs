@@ -213,18 +213,24 @@ impl HarnessFactory for ScriptedHarness {
                     name: "Scripted".into(),
                     description: String::new(),
                     thinking_levels: vec!["low".into(), "high".into()],
+                    provider_id: None,
+                    provider_name: None,
                 },
                 NativeModel {
                     id: "short".into(),
                     name: "Short".into(),
                     description: String::new(),
                     thinking_levels: vec!["medium".into()],
+                    provider_id: None,
+                    provider_name: None,
                 },
                 NativeModel {
                     id: "plain".into(),
                     name: "Plain".into(),
                     description: String::new(),
                     thinking_levels: vec![],
+                    provider_id: None,
+                    provider_name: None,
                 },
                 // The same name from two sources, and enough models to fill a picker column.
                 NativeModel {
@@ -237,12 +243,16 @@ impl HarnessFactory for ScriptedHarness {
                         "high".into(),
                         "max".into(),
                     ],
+                    provider_id: None,
+                    provider_name: None,
                 },
                 NativeModel {
                     id: "south/twin".into(),
                     name: "Twin Flash Preview With A Very Long Name".into(),
                     description: String::new(),
                     thinking_levels: vec!["low".into()],
+                    provider_id: None,
+                    provider_name: None,
                 },
             ]
             .into_iter()
@@ -251,6 +261,8 @@ impl HarnessFactory for ScriptedHarness {
                 name: format!("Filler {n}"),
                 description: String::new(),
                 thinking_levels: vec![],
+                provider_id: None,
+                provider_name: None,
             }))
             .collect())
         })

@@ -1,4 +1,5 @@
 import './messages';
 
 export { BuiltinSignInDialog } from './BuiltinSignIn';
-export { builtinAccount } from './account';
+export { builtinAccounts } from './account';
+export { providerOfAccount } from './providers';

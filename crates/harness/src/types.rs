@@ -49,12 +49,16 @@ impl ModelRef {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct NativeModel {
     pub id: String,
     pub name: String,
     pub description: String,
     pub thinking_levels: Vec<String>,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub provider_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -418,26 +422,61 @@ pub enum HarnessAccountMethod {
     ApiKey,
 }
 
-/// Sign-in state a Harness reports from its own files, without starting a CLI.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct HarnessAccount {
-    pub method: HarnessAccountMethod,
-    pub label: Option<String>,
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum HarnessApiProtocol {
+    #[default]
+    OpenaiCompletions,
+    OpenaiResponses,
+    AnthropicMessages,
 }
 
-/// Credentials handed to a Harness that keeps its own account.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HarnessAccountStatus {
+    #[default]
+    Ok,
+    Error,
+}
+
+/// Sign-in / provider entry a Harness reports from its own files, without starting a CLI.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct HarnessAccount {
+    pub id: String,
+    pub method: HarnessAccountMethod,
+    pub name: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub preset: Option<String>,
+    #[serde(default)]
+    pub protocol: Option<HarnessApiProtocol>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub manual_models: Vec<String>,
+    #[serde(default)]
+    pub status: HarnessAccountStatus,
+}
+
+/// Credentials handed to a Harness that keeps its own provider accounts.
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum HarnessCredential {
     /// The auth file written by a completed browser sign-in.
     Chatgpt { auth_json: String },
-    /// An OpenAI-compatible Chat Completions connection. Without a model,
-    /// the first one the endpoint lists is used.
+    /// An API-key backed provider speaking Chat Completions, Responses, or Anthropic Messages.
     ApiKey {
+        name: String,
+        #[serde(default)]
+        preset: Option<String>,
+        #[serde(default)]
+        protocol: HarnessApiProtocol,
         base_url: String,
+        /// Empty when updating an existing provider while keeping its saved key.
         api_key: String,
         #[serde(default)]
-        model: Option<String>,
+        manual_models: Vec<String>,
     },
 }
 
@@ -446,8 +485,16 @@ impl fmt::Debug for HarnessCredential {
         // Never print secrets.
         match self {
             Self::Chatgpt { .. } => formatter.write_str("HarnessCredential::Chatgpt"),
-            Self::ApiKey { base_url, .. } => {
-                write!(formatter, "HarnessCredential::ApiKey({base_url})")
+            Self::ApiKey {
+                name,
+                protocol,
+                base_url,
+                ..
+            } => {
+                write!(
+                    formatter,
+                    "HarnessCredential::ApiKey({name}, {protocol:?}, {base_url})"
+                )
             }
         }
     }
@@ -485,18 +532,29 @@ pub trait HarnessFactory: Send + Sync {
             ))
         })
     }
-    /// Account state for Harnesses that hold their own sign-in. Read from
-    /// files only; never starts the native CLI.
-    fn account(&self) -> Option<HarnessAccount> {
-        None
+    /// Refresh models for one provider (or all providers when `provider_id` is `None`),
+    /// returning the full aggregated catalog.
+    fn refresh_models<'a>(
+        &'a self,
+        config: &'a HarnessConfig,
+        _provider_id: Option<&'a str>,
+    ) -> HarnessFuture<'a, Vec<NativeModel>> {
+        self.models(config)
     }
-    /// Whether this Harness keeps its own account (see [`Self::account`]).
+    /// Configured provider accounts for Harnesses that hold their own sign-ins.
+    /// Read from files only; never starts the native CLI.
+    fn accounts(&self) -> Vec<HarnessAccount> {
+        Vec::new()
+    }
+    /// Whether this Harness keeps its own accounts (see [`Self::accounts`]).
     fn has_account(&self) -> bool {
         false
     }
-    /// Store credentials, or remove them with `None`.
+    /// Add or update a provider credential, or remove one (`provider_id = Some`) /
+    /// all (`provider_id = None`) when `credential` is `None`.
     fn set_credential<'a>(
         &'a self,
+        _provider_id: Option<&'a str>,
         _credential: Option<HarnessCredential>,
     ) -> HarnessFuture<'a, ()> {
         Box::pin(async {

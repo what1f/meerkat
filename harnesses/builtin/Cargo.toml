@@ -20,6 +20,7 @@ jimu-session.workspace = true
 jimu-tools.workspace = true
 meerkat-harness = { path = "../../crates/harness" }
 reqwest.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true

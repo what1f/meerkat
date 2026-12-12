@@ -7,6 +7,7 @@ export type DialogProps = Omit<UIProps, 'className' | 'style'> & {
   open: boolean;
   onClose: () => void;
   title: string;
+  leading?: ReactNode;
   size?: 'sm' | 'md' | 'lg';
   children: ReactNode;
   footer: ReactNode;
@@ -15,6 +16,7 @@ export function Dialog({
   open,
   onClose,
   title,
+  leading,
   size = 'md',
   children,
   footer,
@@ -57,6 +59,7 @@ export function Dialog({
       }}
     >
       <header>
+        {leading}
         <h2 id={id}>{title}</h2>
       </header>
       <Layer value={ref}>

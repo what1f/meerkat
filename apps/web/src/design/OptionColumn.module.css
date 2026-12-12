@@ -40,11 +40,70 @@
   transition-duration: var(--d-fast);
 }
 
-.root > h3 {
-  margin: 2px 10px 8px;
+.head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 22px;
+  margin: 0 4px 6px 10px;
+}
+
+.head > h3 {
+  margin: 0;
   font-size: var(--t-caption);
   font-weight: 500;
   color: var(--ink-3);
+}
+
+.head-action {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.group {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 4px 4px 10px;
+  margin-top: 2px;
+}
+
+.group:first-child {
+  padding-top: 2px;
+  margin-top: 0;
+}
+
+.group-name {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  font-size: var(--t-caption);
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.group-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-name > img,
+.group-name > svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.group-action {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
 }
 
 .control {
