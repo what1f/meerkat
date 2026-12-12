@@ -281,7 +281,7 @@ validate_database() {
   if ! schema_version="$(sqlite3 -readonly "$database" "PRAGMA user_version;" 2>/dev/null)"; then
     die "could not read Runtime database: $database"
   fi
-  [ "$schema_version" = "2" ] || die "unsupported Runtime database schema $schema_version; this reset contract requires schema 2"
+  [ "$schema_version" = "3" ] || die "unsupported Runtime database schema $schema_version; this reset contract requires schema 3"
 
   if ! integrity="$(sqlite3 -readonly "$database" "PRAGMA integrity_check;" 2>/dev/null)"; then
     die "could not check Runtime database integrity: $database"
@@ -290,7 +290,8 @@ validate_database() {
 
   for table in \
     workspaces workspace_named_secrets agent_named_secrets provider_kv \
-    resource_metadata workspace_resource_counters agents agent_file_deletions people channels chats messages reactions \
+    resource_metadata workspace_resource_counters agents agent_file_deletions agent_relocations \
+    agent_timers agent_timer_fires failure_notices people channels chats messages reactions \
     agent_inbox_items agent_chat_cursors agent_chat_attention agent_chat_observations unread_snapshots \
     unread_snapshot_chats unread_snapshot_messages unread_snapshot_triggers executions \
     execution_attempts execution_events steer_deliveries execution_attempt_authorizations \
@@ -480,6 +481,9 @@ print_counts() {
   printf '  %-28s %s\n' 'messages' "$(db_count "SELECT count(*) FROM messages m JOIN chats c USING(chat_id) WHERE c.workspace_id=$w;")"
   printf '  %-28s %s\n' 'reactions' "$(db_count "SELECT count(*) FROM reactions WHERE workspace_id=$w;")"
   printf '  %-28s %s\n' 'inbox items' "$(db_count "SELECT count(*) FROM agent_inbox_items WHERE workspace_id=$w;")"
+  printf '  %-28s %s\n' 'failure notices' "$(db_count "SELECT count(*) FROM failure_notices WHERE workspace_id=$w;")"
+  printf '  %-28s %s\n' 'agent timers' "$(db_count "SELECT count(*) FROM agent_timers WHERE workspace_id=$w;")"
+  printf '  %-28s %s\n' 'agent relocations' "$(db_count "SELECT count(*) FROM agent_relocations WHERE workspace_id=$w;")"
   printf '  %-28s %s\n' 'chat cursors' "$(db_count "SELECT count(*) FROM agent_chat_cursors WHERE workspace_id=$w;")"
   printf '  %-28s %s\n' 'unread snapshots' "$(db_count "SELECT count(*) FROM unread_snapshots WHERE workspace_id=$w;")"
   printf '  %-28s %s\n' 'executions' "$(db_count "SELECT count(*) FROM executions WHERE workspace_id=$w;")"
@@ -848,6 +852,12 @@ DELETE FROM unread_snapshot_chats
  WHERE EXISTS (SELECT 1 FROM unread_snapshots s WHERE s.snapshot_id=unread_snapshot_chats.snapshot_id AND s.workspace_id=$w);
 DELETE FROM unread_snapshots WHERE workspace_id=$w;
 DELETE FROM agent_inbox_items WHERE workspace_id=$w;
+DELETE FROM failure_notices WHERE workspace_id=$w;
+DELETE FROM agent_timer_fires
+ WHERE EXISTS (SELECT 1 FROM agent_timers t WHERE t.timer_id=agent_timer_fires.timer_id AND t.workspace_id=$w);
+DELETE FROM agent_timers WHERE workspace_id=$w;
+DELETE FROM agent_relocations WHERE workspace_id=$w;
+DELETE FROM agent_file_deletions WHERE workspace_id=$w;
 DELETE FROM reactions WHERE workspace_id=$w;
 DELETE FROM agent_chat_observations WHERE workspace_id=$w;
 DELETE FROM agent_chat_cursors WHERE workspace_id=$w;
@@ -929,6 +939,11 @@ verify_zero_state() {
   check_zero messages "SELECT count(*) FROM messages m JOIN chats c USING(chat_id) WHERE c.workspace_id=$w;"
   check_zero reactions "SELECT count(*) FROM reactions WHERE workspace_id=$w;"
   check_zero inbox_items "SELECT count(*) FROM agent_inbox_items WHERE workspace_id=$w;"
+  check_zero failure_notices "SELECT count(*) FROM failure_notices WHERE workspace_id=$w;"
+  check_zero agent_timers "SELECT count(*) FROM agent_timers WHERE workspace_id=$w;"
+  check_zero agent_timer_fires "SELECT count(*) FROM agent_timer_fires f JOIN agent_timers t USING(timer_id) WHERE t.workspace_id=$w;"
+  check_zero agent_relocations "SELECT count(*) FROM agent_relocations WHERE workspace_id=$w;"
+  check_zero agent_file_deletions "SELECT count(*) FROM agent_file_deletions WHERE workspace_id=$w;"
   check_zero chat_observations "SELECT count(*) FROM agent_chat_observations WHERE workspace_id=$w;"
   check_zero chat_cursors "SELECT count(*) FROM agent_chat_cursors WHERE workspace_id=$w;"
   check_zero chat_attention "SELECT count(*) FROM agent_chat_attention WHERE workspace_id=$w;"
